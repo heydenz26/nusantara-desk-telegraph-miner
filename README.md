@@ -11,12 +11,23 @@ feeds where a second keyless source exists, and **fails closed** (HTTP
 
 - Service: https://nusantara-desk.lostdenz2601.workers.dev (Cloudflare Workers)
 - Miner YAML: https://nusantara-desk-yaml.surge.sh/miner.yaml
-  (SHA-256 `0x6c8e14db704eca4f7b68153d08cddc3fb41c7d62aaa3e2230ce0986703036e32`,
+  (SHA-256 `0xfe779f75bfc222021d45d241fea930f5675295265c0aaf7fdc0e74084d0b3419`,
   identical to `miner.yaml` in this repo)
 - Telegraph registration (Ethereum Sepolia testnet): registrationId **7086**,
   slug `nusantara-desk`, 19 intents, test-USDC bond $2.50 locked.
-  Node sandbox validation was **pending** at the time of this commit
-  (24 Dec 2026) — this repo does not claim routable/active status.
+- Validation history, honestly: the node first rejected the YAML schema
+  (missing top-level `input_schema`/`output_schema`), then on
+  24 Dec 2026 17:39 WIB rejected `ONCHAIN_TX_LOOKUP_GENERAL` validation
+  (1 of 5 graded answers close enough; 3 needed). Root cause: the
+  validator's canonical request carries only `tx_hash` with no chain, and
+  the old `/tx` handler defaulted to searching Ethereum only. The handler
+  now searches 18 EVM chains plus Bitcoin and Solana when no chain is
+  given (see below), canonical parameter names were fixed
+  (`tx_hash`, `from_currency`/`to_currency`, `record_type`), and a second
+  `updateMiner` re-registered the miner. As of this commit
+  (24 Dec 2026 evening WIB) node re-validation is **pending/running**
+  (19 intents queued, routable 0) — this repo does not claim
+  routable/active status.
 
 Cloudflare Workers cannot access peer certificates, so the live deployment
 declares **19 intents / 16 endpoints** and `/ssl` fails closed with 501.
@@ -36,7 +47,7 @@ The Node host version (`server.mjs`) additionally implements
 | `GAS_PRICE_GENERAL` | `GET /gas-price?chain=ethereum` | public JSON-RPC `eth_gasPrice` | failover across RPCs |
 | `WALLET_BALANCE_CHECK_GENERAL` | `GET /wallet-balance?address=0x…&chain=base` | `eth_getBalance` / ERC-20 `balanceOf` | block-anchored |
 | `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL` | `GET /token-supply?token=0x…&chain=ethereum` | `totalSupply`+`decimals`+`symbol` | block-anchored |
-| `ONCHAIN_TX_LOOKUP_GENERAL` | `GET /tx?hash=0x…&chain=ethereum` | tx + receipt + head block | confirmations computed |
+| `ONCHAIN_TX_LOOKUP_GENERAL` | `GET /tx?tx_hash=0x…` (chain optional) | tx + receipt + head block; without `chain`, searches 18 EVM chains + Bitcoin + Solana | confirmations computed; fields cross-checked vs raw RPC in testing |
 | `URL_SCAN_VERDICT`, `URL_SAFE_GENERAL` | `GET /url-scan?url=https://…` | deterministic heuristics + Cloudflare DoH | 30-case labeled eval set in `eval-pool/` |
 | `ACADEMIC_SEARCH_GENERAL` | `GET /academic-search?query=CRISPR` | Crossref | resolvable DOIs |
 | `CVE_LOOKUP_CVSS` | `GET /cve?id=CVE-2021-44228` | CVE.org services (CNA + ADP metrics) | — |
@@ -45,7 +56,11 @@ The Node host version (`server.mjs`) additionally implements
 | `TVL_LOOKUP_GENERAL` | `GET /tvl?protocol=aave` | DefiLlama | — |
 
 Chains for EVM endpoints: ethereum, base, arbitrum, optimism, polygon, bsc,
-avalanche, sepolia (public RPCs with automatic failover).
+avalanche, sepolia (public RPCs with automatic failover). `/tx` without a
+chain additionally searches linea, scroll, gnosis, zksync, blast, mantle,
+celo, fantom, cronos, moonbeam, plus Bitcoin (bare txid) and Solana
+(base58 signature); an explicit `chain` (name, alias, or numeric chain_id)
+is always honoured.
 
 ## Response contract
 
@@ -61,7 +76,7 @@ endpoints (body fields merge into query params).
 
 ```bash
 node server.mjs            # PORT env, default 8787
-node test.mjs              # boots locally, 27 live cases vs real upstreams
+node test.mjs              # boots locally, 35 live cases vs real upstreams
 node verify-eval.mjs       # URL-scan accuracy vs eval-pool/url-scan-cases.jsonl
 ```
 
@@ -72,6 +87,9 @@ Cloudflare Workers via `worker.mjs` + `wrangler.toml` (`npx wrangler deploy`).
 
 - Local live tests: **27 PASS / 0 FAIL** against real upstreams, including
   fail-closed cases (fake symbol → 502, malformed address → 400).
+  `test.mjs` now carries 35 cases after adding no-chain multi-chain
+  `/tx` lookups (Sepolia/Ethereum/Base/BSC/Polygon/Bitcoin/Solana +
+  not-found negative control).
 - URL-scan eval: **30/30** on the labeled construction set in `eval-pool/`.
   This measures the heuristic rules on our own cases; it is **not** a
   live threat-feed accuracy claim.
@@ -83,6 +101,18 @@ Cloudflare Workers via `worker.mjs` + `wrangler.toml` (`npx wrangler deploy`).
   - approve exact 2.5 testUSDC: `0x7bb7ea3de0f55b6167257785d42f384eb35078f081dce8952967aa0393bf262b`
   - registerMiner: `0x63bf239187c9ca1fac0e35946f4d40ef7d5956be04954508c8baec266f0ccb6b`
   - updateMiner (YAML schema fix): `0xc9e28e7299778ae43e96c033f786bc1dd58eb655058283ce083ef4ec06751b91`
+  - updateMiner (multi-chain `/tx` + canonical params fix):
+    `0x2fc4b62a9ad1a21e57b43b10a25d1de8bb2719bd358d2e917c90eb526d4822b4`
+    (block 12402663, bond unchanged)
+- Post-fix live verification (24 Dec 2026 evening WIB, Workers version
+  `96eeb717`): **`/tx` 17 PASS / 0 FAIL** — real txs on
+  Ethereum/Base/BSC/Polygon/Arbitrum/Sepolia with no chain parameter,
+  contract creation, large value, reverted, a 2016 block-1,000,000 tx,
+  Bitcoin genesis, a failed Solana tx, and negative controls
+  (nonexistent hash, malformed hash, wrong explicit chain), fields
+  compared against independent raw RPC `eth_getTransactionByHash` +
+  receipt. Other intents re-verified live: **21 PASS / 0 FAIL**
+  (including canonical-parameter convert/DNS and `/ssl` 501).
 
 ## Provenance, limits, honesty
 

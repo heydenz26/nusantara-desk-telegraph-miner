@@ -10,10 +10,11 @@ const PORT = (IS_NODE && process.env.PORT) || 8787;
 const TIMEOUT_MS = 8000;
 
 async function getJSON(url, opts = {}) {
+  const { timeoutMs, ...fetchOpts } = opts;
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), TIMEOUT_MS);
+  const t = setTimeout(() => ctl.abort(), timeoutMs || TIMEOUT_MS);
   try {
-    const r = await fetch(url, { ...opts, signal: ctl.signal, headers: { accept: "application/json", "user-agent": "nusantara-desk-miner/1.0", ...(opts.headers || {}) } });
+    const r = await fetch(url, { ...fetchOpts, signal: ctl.signal, headers: { accept: "application/json", "user-agent": "nusantara-desk-miner/1.0", ...(opts.headers || {}) } });
     const text = await r.text();
     let body; try { body = JSON.parse(text); } catch { body = text; }
     if (!r.ok) throw new Error(`upstream ${r.status} ${url.split("?")[0]}: ${String(text).slice(0, 160)}`);
@@ -67,7 +68,10 @@ async function hFx(q) {
 }
 async function hConvert(q) {
   const amount = Number(need(q, "amount"));
-  const from = need(q, "from").toUpperCase(), to = need(q, "to").toUpperCase();
+  const fromRaw = q.get("from") || q.get("from_currency") || q.get("source_currency") || q.get("base");
+  const toRaw = q.get("to") || q.get("to_currency") || q.get("target_currency") || q.get("quote");
+  if (!fromRaw || !toRaw) throw Object.assign(new Error("missing required parameter: from_currency/to_currency"), { status: 400 });
+  const from = fromRaw.toUpperCase(), to = toRaw.toUpperCase();
   if (!Number.isFinite(amount)) throw Object.assign(new Error("amount must be a number"), { status: 400 });
   const { rate, readings, spreadBps } = await fxRate(from, to);
   const converted = amount * rate;
@@ -231,7 +235,7 @@ async function hAirQuality(q) {
 
 // ---------- EVM public RPC ----------
 const CHAINS = {
-  ethereum: { id: 1, symbol: "ETH", rpcs: ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://cloudflare-eth.com", "https://eth.llamarpc.com"] },
+  ethereum: { id: 1, symbol: "ETH", rpcs: ["https://rpc.mevblocker.io", "https://cloudflare-eth.com", "https://eth.drpc.org", "https://ethereum-rpc.publicnode.com"] },
   base: { id: 8453, symbol: "ETH", rpcs: ["https://base.drpc.org", "https://base-rpc.publicnode.com", "https://mainnet.base.org"] },
   arbitrum: { id: 42161, symbol: "ETH", rpcs: ["https://arbitrum.drpc.org", "https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc"] },
   optimism: { id: 10, symbol: "ETH", rpcs: ["https://optimism.drpc.org", "https://optimism-rpc.publicnode.com", "https://mainnet.optimism.io"] },
@@ -239,13 +243,24 @@ const CHAINS = {
   bsc: { id: 56, symbol: "BNB", rpcs: ["https://bsc-rpc.publicnode.com", "https://bsc-dataseed.binance.org"] },
   avalanche: { id: 43114, symbol: "AVAX", rpcs: ["https://avalanche.drpc.org", "https://avalanche-c-chain-rpc.publicnode.com", "https://api.avax.network/ext/bc/C/rpc"] },
   sepolia: { id: 11155111, symbol: "ETH", rpcs: ["https://sepolia.drpc.org", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.org"] },
+  linea: { id: 59144, symbol: "ETH", rpcs: ["https://rpc.linea.build", "https://linea-rpc.publicnode.com"] },
+  scroll: { id: 534352, symbol: "ETH", rpcs: ["https://rpc.scroll.io", "https://scroll-rpc.publicnode.com"] },
+  gnosis: { id: 100, symbol: "xDAI", rpcs: ["https://rpc.gnosischain.com", "https://gnosis-rpc.publicnode.com"] },
+  fantom: { id: 250, symbol: "FTM", rpcs: ["https://rpcapi.fantom.network", "https://fantom-rpc.publicnode.com"] },
+  celo: { id: 42220, symbol: "CELO", rpcs: ["https://forno.celo.org", "https://celo-rpc.publicnode.com"] },
+  blast: { id: 81457, symbol: "ETH", rpcs: ["https://rpc.blast.io", "https://blast-rpc.publicnode.com"] },
+  mantle: { id: 5000, symbol: "MNT", rpcs: ["https://rpc.mantle.xyz", "https://mantle-rpc.publicnode.com"] },
+  zksync: { id: 324, symbol: "ETH", rpcs: ["https://mainnet.era.zksync.io", "https://zksync-era-rpc.publicnode.com"] },
+  cronos: { id: 25, symbol: "CRO", rpcs: ["https://evm.cronos.org", "https://cronos-evm-rpc.publicnode.com"] },
+  moonbeam: { id: 1284, symbol: "GLMR", rpcs: ["https://rpc.api.moonbeam.network", "https://moonbeam-rpc.publicnode.com"] },
 };
-const CHAIN_ALIASES = { eth: "ethereum", mainnet: "ethereum", arb: "arbitrum", op: "optimism", matic: "polygon", "bnb chain": "bsc", "bnb smart chain": "bsc", avax: "avalanche" };
+const CHAIN_ALIASES = { eth: "ethereum", mainnet: "ethereum", "ethereum mainnet": "ethereum", "eth mainnet": "ethereum", arb: "arbitrum", "arbitrum one": "arbitrum", op: "optimism", "op mainnet": "optimism", "optimism mainnet": "optimism", matic: "polygon", "polygon pos": "polygon", "polygon mainnet": "polygon", bnb: "bsc", "bnb chain": "bsc", "bnb smart chain": "bsc", "bsc mainnet": "bsc", "binance smart chain": "bsc", avax: "avalanche", "avalanche c-chain": "avalanche", "avax c-chain": "avalanche", "base mainnet": "base", "zksync era": "zksync", "zk sync": "zksync", xdai: "gnosis", "gnosis chain": "gnosis" };
 function chainOf(q) {
-  const raw = (q.get("chain") || q.get("network") || "ethereum").toLowerCase().trim();
-  const name = CHAIN_ALIASES[raw] || raw;
+  const raw = (q.get("chain") || q.get("network") || q.get("chain_id") || "ethereum").toLowerCase().trim();
+  let name = CHAIN_ALIASES[raw] || raw;
+  if (/^\d+$/.test(raw)) name = Object.keys(CHAINS).find(k => CHAINS[k].id === Number(raw)) || raw;
   const c = CHAINS[name];
-  if (!c) throw Object.assign(new Error(`unsupported chain: ${raw}. Supported: ${Object.keys(CHAINS).join(", ")}`), { status: 400 });
+  if (!c) throw Object.assign(new Error(`unsupported chain: ${raw}. Supported: ${Object.keys(CHAINS).join(", ")}, bitcoin, solana`), { status: 400 });
   return { name, ...c };
 }
 async function rpc(chain, method, params) {
@@ -344,39 +359,243 @@ async function hTokenSupply(q) {
     sources: [{ rpc: sup.rpc }],
   });
 }
-async function hTx(q) {
-  const chain = chainOf(q);
-  const hash = q.get("hash") || q.get("tx_hash") || q.get("transaction_hash");
-  if (!hash || !/^0x[0-9a-fA-F]{64}$/.test(hash)) throw Object.assign(new Error("hash must be a 0x-prefixed 64-hex transaction hash"), { status: 400 });
-  const [tx, receipt, head] = await Promise.all([
-    rpc(chain, "eth_getTransactionByHash", [hash]),
-    rpc(chain, "eth_getTransactionReceipt", [hash]),
-    rpc(chain, "eth_blockNumber", []),
+const METHOD_NAMES = {
+  "0xa9059cbb": "transfer(address,uint256)", "0x23b872dd": "transferFrom(address,address,uint256)",
+  "0x095ea7b3": "approve(address,uint256)", "0x70a08231": "balanceOf(address)",
+  "0x18160ddd": "totalSupply()", "0x313ce567": "decimals()", "0x95d89b41": "symbol()",
+  "0x38ed1739": "swapExactTokensForTokens", "0x7ff36ab5": "swapExactETHForTokens",
+  "0x18cbafe5": "swapExactTokensForETH", "0x5f575529": "swapExactTokensForTokensSupportingFeeOnTransferTokens",
+  "0x791ac947": "swapExactTokensForETHSupportingFeeOnTransferTokens", "0xb6f9de95": "swapExactETHForTokensSupportingFeeOnTransferTokens",
+  "0x414bf389": "exactInputSingle", "0xc04b8d59": "exactInput", "0xdb3e2198": "exactOutputSingle",
+  "0x3593564c": "execute(bytes,bytes[],uint256)", "0x24856bc3": "execute(bytes,bytes[])",
+  "0xd0e30db0": "deposit()", "0x2e1a7d4d": "withdraw(uint256)", "0xa694fc3a": "stake(uint256)",
+  "0x2e17de78": "unstake(uint256)", "0x3d18b912": "getReward()", "0xe9fad8ee": "exit()",
+  "0x42842e0e": "safeTransferFrom(address,address,uint256)", "0xb88d4fde": "safeTransferFrom(address,address,uint256,bytes)",
+  "0x6352211e": "ownerOf(uint256)", "0x40c10f19": "mint(address,uint256)", "0xa0712d68": "mint(uint256)",
+  "0x1249c58b": "mint()", "0x6a627842": "mint(address)", "0x42966c68": "burn(uint256)",
+  "0x8da5cb5b": "owner()", "0xf2fde38b": "transferOwnership(address)", "0x715018a6": "renounceOwnership()",
+  "0x4e71d92d": "claim()", "0x379607f5": "claim(uint256)", "0x2f52ebb7": "claim(address)",
+  "0x1cff79cd": "execute(address,uint256,bytes)", "0xb61d27f6": "execute(address,uint256,bytes)",
+  "0x61d27f64": "executeBatch(address[],uint256[],bytes[])",
+  "0x5ae401dc": "multicall(uint256,bytes[])", "0xac9650d8": "multicall(bytes[])",
+  "0x0162e2d0": "multicall(bytes[])", "0x1f0464d1": "multicall(bytes32,bytes[])",
+};
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+async function rpcTry(chain, method, params, timeoutMs = 6000, firstOnly = false) {
+  let lastErr;
+  for (const url of firstOnly ? chain.rpcs.slice(0, 3) : chain.rpcs) {
+    try {
+      const d = await getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), timeoutMs });
+      if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
+      return { result: d.result, rpc: url };
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error(`no RPC answered for ${chain.name}`);
+}
+async function tokenMeta(chain, token) {
+  const [dec, sym] = await Promise.all([
+    rpcTry(chain, "eth_call", [{ to: token, data: "0x313ce567" }, "latest"], 4000).catch(() => null),
+    rpcTry(chain, "eth_call", [{ to: token, data: "0x95d89b41" }, "latest"], 4000).catch(() => null),
   ]);
-  if (!tx.result) return envelope({
-    answer: `Transaction ${hash} was not found on ${chain.name}.`,
-    verdict: "not_found", chain: chain.name, hash, status: "not_found", confidence: 0.95,
-    reason: "eth_getTransactionByHash returned null on public RPC.",
-    summary: "Transaction not found.", sources: [{ rpc: tx.rpc }],
-  });
-  const t = tx.result, r = receipt.result;
+  let decimals = 18, symbol = "tokens";
+  try { if (dec?.result) decimals = Number(BigInt(dec.result)); } catch { /* keep */ }
+  if (sym?.result && sym.result.length > 130) { try { symbol = Buffer.from(sym.result.slice(130), "hex").toString("utf8").replace(/\0/g, "").trim() || symbol; } catch { /* keep */ } }
+  else if (sym?.result && sym.result.length === 66) { try { symbol = Buffer.from(sym.result.slice(2), "hex").toString("utf8").replace(/\0/g, "").trim() || symbol; } catch { /* keep */ } }
+  return { decimals, symbol };
+}
+async function describeEvmTx(chain, hash, t, rpcUrl) {
+  const [receipt, head, block] = await Promise.all([
+    rpcTry(chain, "eth_getTransactionReceipt", [hash]).catch(() => ({ result: null })),
+    rpcTry(chain, "eth_blockNumber", []).catch(() => ({ result: null })),
+    t.blockNumber ? rpcTry(chain, "eth_getBlockByNumber", [t.blockNumber, false]).catch(() => ({ result: null })) : Promise.resolve({ result: null }),
+  ]);
+  let r = receipt.result;
   const blockNumber = t.blockNumber ? Number(BigInt(t.blockNumber)) : null;
-  const headNum = Number(BigInt(head.result));
-  const status = !r ? "pending" : r.status === "0x1" ? "success" : "reverted";
-  const valueNative = Number(BigInt(t.value || "0x0")) / 1e18;
-  const gasUsed = r ? Number(BigInt(r.gasUsed)) : null;
-  const effGasPriceGwei = r?.effectiveGasPrice ? Number(BigInt(r.effectiveGasPrice)) / 1e9 : null;
+  if (!r && blockNumber) {
+    // Mined tx but receipt fetch failed transiently: retry once before
+    // claiming anything (never report a mined tx as pending).
+    r = (await rpcTry(chain, "eth_getTransactionReceipt", [hash], 8000).catch(() => ({ result: null }))).result;
+  }
+  const headNum = head.result ? Number(BigInt(head.result)) : null;
+  const input0 = t.input || t.data || "0x";
+  const status = !blockNumber ? "pending"
+    : !r ? "mined"
+    : r.status === "0x1" || r.status === 1 ? "success"
+    : r.status === "0x0" || r.status === 0 ? "reverted"
+    // Pre-Byzantium receipts carry a state root instead of status; a plain
+    // value transfer or a tx with logs in that era succeeded.
+    : (input0 === "0x" || (r.logs && r.logs.length)) ? "success" : "mined";
+  const valueWei = BigInt(t.value || "0x0");
+  const valueNative = Number(valueWei) / 1e18;
+  const gasUsed = r?.gasUsed ? Number(BigInt(r.gasUsed)) : null;
+  const effGasPriceGwei = r?.effectiveGasPrice ? Number(BigInt(r.effectiveGasPrice)) / 1e9 : (t.gasPrice ? Number(BigInt(t.gasPrice)) / 1e9 : null);
+  const feeNative = gasUsed != null && effGasPriceGwei != null ? gasUsed * effGasPriceGwei / 1e9 : null;
+  const timestamp = block.result?.timestamp ? new Date(Number(BigInt(block.result.timestamp)) * 1000).toISOString() : null;
+  const input = t.input || t.data || "0x";
+  const selector = input.length >= 10 ? input.slice(0, 10).toLowerCase() : null;
+  const method = selector ? (METHOD_NAMES[selector] || null) : null;
+  // Decode ERC-20 Transfer logs (cap distinct tokens for metadata lookups).
+  const rawTransfers = (r?.logs || []).filter(l => (l.topics?.[0] || "").toLowerCase() === TRANSFER_TOPIC && l.topics.length >= 3);
+  const tokenAddrs = [...new Set(rawTransfers.map(l => l.address.toLowerCase()))].slice(0, 4);
+  const metas = {};
+  await Promise.all(tokenAddrs.map(async a => { metas[a] = await tokenMeta(chain, a).catch(() => ({ decimals: 18, symbol: "tokens" })); }));
+  const tokenTransfers = rawTransfers.slice(0, 10).map(l => {
+    const meta = metas[l.address.toLowerCase()] || { decimals: 18, symbol: "tokens" };
+    const raw = BigInt(l.data && l.data !== "0x" ? l.data : "0x0");
+    return {
+      token: l.address, symbol: meta.symbol, decimals: meta.decimals,
+      from: "0x" + l.topics[1].slice(-40), to: "0x" + l.topics[2].slice(-40),
+      amount: Number(raw) / 10 ** meta.decimals, amount_raw: raw.toString(),
+    };
+  });
+  const transferText = tokenTransfers.length
+    ? " Token transfers: " + tokenTransfers.map(x => `${x.amount} ${x.symbol} (${x.token}) from ${x.from} to ${x.to}`).join("; ") + "."
+    : "";
   return envelope({
-    answer: `Transaction ${hash} on ${chain.name}: status ${status}, from ${t.from} to ${t.to || "(contract creation)"}, value ${valueNative} ${chain.symbol}, block ${blockNumber}, confirmations ${blockNumber ? headNum - blockNumber + 1 : 0}.`,
-    verdict: status, chain: chain.name, hash, status, from: t.from, to: t.to,
-    value_native: valueNative, symbol: chain.symbol, block_number: blockNumber,
-    confirmations: blockNumber ? headNum - blockNumber + 1 : 0,
-    gas_used: gasUsed, effective_gas_price_gwei: effGasPriceGwei,
-    fee_native: gasUsed && effGasPriceGwei ? gasUsed * effGasPriceGwei / 1e9 : null,
+    answer: `Transaction ${hash} on ${chain.name} (chain id ${chain.id}): status ${status}${timestamp ? `, mined at ${timestamp}` : ""}, from ${t.from} to ${t.to || "(contract creation)"}, native value ${valueNative} ${chain.symbol} (${valueWei.toString()} wei), block ${blockNumber}, confirmations ${blockNumber && headNum ? headNum - blockNumber + 1 : 0}, gas used ${gasUsed}, effective gas price ${effGasPriceGwei} gwei, transaction fee ${feeNative} ${chain.symbol}${method ? `, method ${method}` : selector ? `, method selector ${selector}` : ", plain native transfer (no calldata)"}${r?.contractAddress ? `, created contract ${r.contractAddress}` : ""}.${transferText}`,
+    verdict: status, chain: chain.name, chain_id: chain.id, hash, tx_hash: hash, status,
+    from: t.from, to: t.to, value_native: valueNative, value_wei: valueWei.toString(), symbol: chain.symbol,
+    block_number: blockNumber, block_timestamp: timestamp, timestamp,
+    confirmations: blockNumber && headNum ? headNum - blockNumber + 1 : 0,
+    gas_used: gasUsed, gas_limit: t.gas ? Number(BigInt(t.gas)) : null,
+    effective_gas_price_gwei: effGasPriceGwei, fee_native: feeNative,
+    nonce: t.nonce ? Number(BigInt(t.nonce)) : null,
+    method, method_selector: selector, input_size_bytes: Math.max(0, (input.length - 2) / 2),
     contract_address: r?.contractAddress || null, log_count: r?.logs?.length ?? null,
-    confidence: 0.97, reason: "Transaction + receipt read live from public JSON-RPC.",
-    summary: `${status} tx on ${chain.name}, ${valueNative} ${chain.symbol}.`,
-    sources: [{ rpc: tx.rpc }],
+    token_transfers: tokenTransfers,
+    confidence: 0.98, reason: "Transaction, receipt, block timestamp and ERC-20 Transfer logs read live from public JSON-RPC.",
+    summary: `${status} tx on ${chain.name}, ${valueNative} ${chain.symbol}${tokenTransfers.length ? `, ${tokenTransfers.length} token transfer(s)` : ""}.`,
+    sources: [{ rpc: rpcUrl }],
+  });
+}
+async function hTxBitcoin(txid) {
+  let d = null, source = null;
+  for (const base of ["https://btcscan.org/api", "https://blockstream.info/api", "https://mempool.space/api"]) {
+    try { d = await getJSON(`${base}/tx/${txid}`, { timeoutMs: 9000 }); source = base; break; } catch { /* next */ }
+  }
+  if (!d || !d.txid) return null;
+  const inSats = (d.vin || []).reduce((s, v) => s + (v.prevout?.value || 0), 0);
+  const outSats = (d.vout || []).reduce((s, v) => s + (v.value || 0), 0);
+  const confirmed = !!d.status?.confirmed;
+  const timestamp = d.status?.block_time ? new Date(d.status.block_time * 1000).toISOString() : null;
+  const outs = (d.vout || []).map(v => ({ address: v.scriptpubkey_address || null, value_btc: (v.value || 0) / 1e8 }));
+  return envelope({
+    answer: `Bitcoin transaction ${txid}: status ${confirmed ? "confirmed" : "unconfirmed (mempool)"}${timestamp ? `, mined at ${timestamp}` : ""}, block height ${d.status?.block_height ?? null}, total output ${outSats / 1e8} BTC across ${outs.length} output(s)${outs[0]?.address ? `, first output ${outs[0].value_btc} BTC to ${outs[0].address}` : ""}, fee ${d.fee != null ? d.fee / 1e8 : null} BTC (${d.fee ?? null} sats), size ${d.size ?? null} bytes, weight ${d.weight ?? null}.`,
+    verdict: confirmed ? "success" : "pending", chain: "bitcoin", hash: txid, tx_hash: txid,
+    status: confirmed ? "confirmed" : "pending", block_number: d.status?.block_height ?? null,
+    block_timestamp: timestamp, timestamp, value_native: outSats / 1e8, symbol: "BTC",
+    fee_native: d.fee != null ? d.fee / 1e8 : null, fee_sats: d.fee ?? null,
+    inputs: (d.vin || []).length, outputs: outs, size_bytes: d.size ?? null, weight: d.weight ?? null,
+    confidence: 0.98, reason: "Bitcoin transaction read live from public block explorer API.",
+    summary: `${confirmed ? "confirmed" : "pending"} BTC tx, ${outSats / 1e8} BTC output.`,
+    sources: [{ api: source }],
+  });
+}
+async function hTxSolana(sig) {
+  // Public Solana RPCs rate-limit shared egress IPs intermittently, so race
+  // three endpoints in parallel and retry once; first non-null result wins.
+  const urls = ["https://solana-mainnet.gateway.tatum.io", "https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://api.mainnet.solana.com"];
+  let d = null; const solanaErrors = [];
+  for (let round = 0; round < 2 && !d; round++) {
+    const attempts = urls.flatMap(url => [1, 0].map(ver =>
+      getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [sig, { encoding: "json", maxSupportedTransactionVersion: ver, commitment: "confirmed" }] }), timeoutMs: 8000 })
+        .then(r => r.result ? { ok: r.result } : { err: `${url.split("/")[2]} v${ver}: ${r.error ? JSON.stringify(r.error).slice(0, 80) : "null result"}` })
+        .catch(e => ({ err: `${url.split("/")[2]} v${ver}: ${e.message.slice(0, 80)}` }))));
+    const results = await Promise.all(attempts);
+    d = results.find(r => r.ok)?.ok || null;
+    if (!d) solanaErrors.push(...results.map(r => r.err));
+  }
+  if (!d) return { __notFound: true, errors: [...new Set(solanaErrors)].slice(0, 6) };
+  const err = d.meta?.err || null;
+  const status = err ? "failed" : "success";
+  const timestamp = d.blockTime ? new Date(d.blockTime * 1000).toISOString() : null;
+  const keys = d.transaction?.message?.accountKeys || [];
+  const signer = keys[0]?.pubkey || keys[0] || null;
+  const feeSol = d.meta?.fee != null ? d.meta.fee / 1e9 : null;
+  const programs = [...new Set((d.transaction?.message?.instructions || []).map(i => i.programId || i.program || (i.programIdIndex != null ? (keys[i.programIdIndex]?.pubkey || keys[i.programIdIndex]) : null)).filter(Boolean))];
+  return envelope({
+    answer: `Solana transaction ${sig}: status ${status}${err ? ` (error ${JSON.stringify(err)})` : ""}${timestamp ? `, block time ${timestamp}` : ""}, slot ${d.slot}, fee payer ${signer}, fee ${feeSol} SOL (${d.meta?.fee ?? null} lamports), programs invoked: ${programs.join(", ") || "none parsed"}.`,
+    verdict: status, chain: "solana", hash: sig, tx_hash: sig, status,
+    from: signer, slot: d.slot, block_number: d.slot, block_timestamp: timestamp, timestamp,
+    fee_native: feeSol, symbol: "SOL", error: err, programs,
+    confidence: 0.98, reason: "Solana transaction read live from public JSON-RPC getTransaction.",
+    summary: `${status} Solana tx at slot ${d.slot}, fee ${feeSol} SOL.`,
+    sources: [{ rpc: "https://api.mainnet-beta.solana.com" }],
+  });
+}
+async function hTx(q) {
+  const rawHash = (q.get("tx_hash") || q.get("hash") || q.get("transaction_hash") || q.get("txid") || q.get("signature") || "").trim();
+  if (!rawHash) throw Object.assign(new Error("missing required parameter: tx_hash"), { status: 400 });
+  const chainRaw = (q.get("chain") || q.get("network") || q.get("chain_id") || "").toLowerCase().trim();
+  const isEvmHash = /^0x[0-9a-fA-F]{64}$/.test(rawHash);
+  const isBare64 = /^[0-9a-fA-F]{64}$/.test(rawHash);
+  const isSolSig = /^[1-9A-HJ-NP-Za-km-z]{80,90}$/.test(rawHash);
+  // Explicit non-EVM chain, or Solana-shaped signature with no chain given.
+  if (chainRaw === "bitcoin" || chainRaw === "btc") {
+    const txid = rawHash.replace(/^0x/, "").toLowerCase();
+    const r = await hTxBitcoin(txid);
+    if (r) return r;
+    return envelope({ answer: `Bitcoin transaction ${txid} was not found.`, verdict: "not_found", chain: "bitcoin", hash: txid, tx_hash: txid, status: "not_found", confidence: 0.95, reason: "Public Bitcoin explorer APIs returned no such transaction.", summary: "Transaction not found.", sources: [{ api: "blockstream.info" }] });
+  }
+  if (chainRaw === "solana" || chainRaw === "sol" || (!chainRaw && isSolSig && !isEvmHash && !isBare64)) {
+    const r = await hTxSolana(rawHash);
+    if (r && !r.__notFound) return r;
+    return envelope({ answer: `Solana transaction ${rawHash} was not found.`, verdict: "not_found", chain: "solana", hash: rawHash, tx_hash: rawHash, status: "not_found", confidence: 0.6, reason: `Public Solana RPC getTransaction returned no result. Upstream outcomes: ${(r?.errors || []).join("; ") || "none recorded"}.`, summary: "Transaction not found.", sources: [{ rpc: "https://api.mainnet-beta.solana.com" }] });
+  }
+  if (!isEvmHash && !isBare64) throw Object.assign(new Error("tx_hash must be a 0x-prefixed 64-hex EVM hash, a 64-hex Bitcoin txid, or a base58 Solana signature"), { status: 400 });
+  const hash = isEvmHash ? rawHash.toLowerCase() : "0x" + rawHash.toLowerCase();
+  if (chainRaw) {
+    const chain = chainOf(q);
+    const tx = await rpcTry(chain, "eth_getTransactionByHash", [hash]);
+    if (!tx.result) return envelope({
+      answer: `Transaction ${hash} was not found on ${chain.name}.`,
+      verdict: "not_found", chain: chain.name, chain_id: chain.id, hash, tx_hash: hash, status: "not_found", confidence: 0.95,
+      reason: "eth_getTransactionByHash returned null on public RPC.",
+      summary: "Transaction not found.", sources: [{ rpc: tx.rpc }],
+    });
+    return describeEvmTx(chain, hash, tx.result, tx.rpc);
+  }
+  // No chain named (the canonical ONCHAIN_TX_LOOKUP_GENERAL request carries
+  // only tx_hash): search supported EVM chains in priority waves of six,
+  // first RPC per chain, exiting as soon as a chain has the tx. Bare 64-hex
+  // ids also check Bitcoin in the first wave.
+  const waves = [
+    ["ethereum", "base", "arbitrum", "polygon", "bsc", "optimism"],
+    ["avalanche", "linea", "scroll", "gnosis", "zksync", "blast"],
+    ["mantle", "celo", "fantom", "cronos", "moonbeam", "sepolia"],
+  ];
+  const evmNames = waves.flat();
+  let answered = 0, searched = 0;
+  const searchWave = (jobs) => new Promise(resolve => {
+    let remaining = jobs.length, done = false;
+    if (!remaining) return resolve(null);
+    for (const job of jobs) {
+      job.then(hit => {
+        searched++;
+        if (hit && !done) { done = true; resolve(hit); }
+        else if (--remaining === 0 && !done) resolve(null);
+      }, () => { searched++; if (--remaining === 0 && !done) resolve(null); });
+    }
+  });
+  for (let w = 0; w < waves.length; w++) {
+    const jobs = waves[w].map(async name => {
+      const chain = { name, ...CHAINS[name] };
+      const tx = await rpcTry(chain, "eth_getTransactionByHash", [hash], 3500, true);
+      answered++;
+      return tx.result ? { chain, tx } : null;
+    });
+    if (w === 0 && isBare64) jobs.push(hTxBitcoin(rawHash.toLowerCase()).then(r => { answered++; return r ? { bitcoin: r } : null; }));
+    const hit = await searchWave(jobs);
+    if (hit?.chain) return describeEvmTx(hit.chain, hash, hit.tx.result, hit.tx.rpc);
+    if (hit?.bitcoin) return hit.bitcoin;
+  }
+  if (isBare64) { const btc = await hTxBitcoin(rawHash.toLowerCase()).catch(() => null); if (btc) return btc; }
+  return envelope({
+    answer: `Transaction ${hash} was not found on any searched chain (${evmNames.join(", ")}${isBare64 ? ", bitcoin" : ""}).`,
+    verdict: "not_found", hash, tx_hash: hash, status: "not_found", chains_searched: evmNames,
+    confidence: answered >= evmNames.length / 2 ? 0.95 : 0.6,
+    reason: `eth_getTransactionByHash returned null on ${answered} of ${searched} chain searches.`,
+    summary: "Transaction not found on searched chains.", sources: [{ rpc: "public JSON-RPC endpoints per chain" }],
   });
 }
 
@@ -483,8 +702,8 @@ async function hCve(q) {
 
 // ---------- DNS records (DoH, two resolvers) ----------
 async function hDns(q) {
-  const name = need(q, "name").replace(/^https?:\/\//, "").split("/")[0];
-  const type = (q.get("type") || "A").toUpperCase();
+  const name = (q.get("name") || q.get("hostname") || q.get("domain") || need(q, "name")).replace(/^https?:\/\//, "").split("/")[0];
+  const type = (q.get("record_type") || q.get("type") || "A").toUpperCase();
   if (!["A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA", "CAA"].includes(type)) throw Object.assign(new Error(`unsupported record type: ${type}`), { status: 400 });
   const [a, b] = await Promise.allSettled([
     doh(name, type),

@@ -46,11 +46,11 @@ endpoints:
             type: number
             intents: ["*"]
             description: "Amount to convert, e.g. 100."
-          - name: from
+          - name: from_currency
             type: string
             intents: ["*"]
             description: "Source currency ISO 4217 code, upper case, e.g. USD."
-          - name: to
+          - name: to_currency
             type: string
             intents: ["*"]
             description: "Target currency ISO 4217 code, upper case, e.g. IDR."
@@ -169,20 +169,20 @@ endpoints:
   - path: /tx
     external_path: /tx
     method: GET
-    description: "Look up an EVM transaction by hash on a named chain: status (success/reverted/pending/not_found), from, to, native value, block, confirmations, gas used and fee, from public JSON-RPC receipt."
+    description: "Look up a transaction by hash: status (success/reverted/pending/not_found), chain found, block number and timestamp, from, to, native value, confirmations, gas used, fee, method and ERC-20 token transfers, from public JSON-RPC receipt. When chain is omitted, all supported EVM chains (ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll, gnosis, fantom, celo, blast, mantle, zksync, cronos, moonbeam, sepolia) are searched in parallel; bare 64-hex ids also check Bitcoin and base58 signatures check Solana."
     intents: [ONCHAIN_TX_LOOKUP_GENERAL]
     params:
       query:
         required:
-          - name: hash
+          - name: tx_hash
             type: string
             intents: ["*"]
-            description: "0x-prefixed 64-hex transaction hash."
+            description: "Transaction hash: 0x-prefixed 64-hex for EVM chains, bare 64-hex Bitcoin txid, or base58 Solana signature."
         optional:
           - name: chain
             type: string
             intents: ["*"]
-            description: "Chain name lower case, default ethereum."
+            description: "Optional chain name lower case (ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, bitcoin, solana, ...). Omit to search all supported chains."
   - path: /url-scan
     external_path: /url-scan
     method: GET
@@ -237,7 +237,7 @@ endpoints:
             intents: ["*"]
             description: "Hostname, e.g. example.com."
         optional:
-          - name: type
+          - name: record_type
             type: string
             intents: ["*"]
             description: "Record type: A, AAAA, MX, TXT, NS, CNAME, SOA or CAA. Default A."
@@ -323,6 +323,10 @@ input_schema:
     days: { type: integer, description: "Forecast days 1 to 7. Used by /forecast." }
     from: { type: string, description: "Source currency ISO 4217 code. Used by /convert." }
     hash: { type: string, description: "0x-prefixed transaction hash. Used by /tx." }
+    tx_hash: { type: string, description: "Transaction hash (EVM 0x 64-hex, Bitcoin txid, or Solana signature). Used by /tx." }
+    from_currency: { type: string, description: "Source currency ISO 4217 code. Used by /convert." }
+    to_currency: { type: string, description: "Target currency ISO 4217 code. Used by /convert." }
+    record_type: { type: string, description: "DNS record type A, AAAA, MX, TXT, NS, CNAME, SOA or CAA. Used by /dns." }
     host: { type: string, description: "Hostname. Used by /ssl in node mode." }
     id: { type: string, description: "CVE identifier, e.g. CVE-2021-44228. Used by /cve." }
     ip: { type: string, description: "IPv4 or IPv6 address. Used by /ip-geo." }
