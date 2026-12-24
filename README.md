@@ -11,7 +11,7 @@ feeds where a second keyless source exists, and **fails closed** (HTTP
 
 - Service: https://nusantara-desk.lostdenz2601.workers.dev (Cloudflare Workers)
 - Miner YAML: https://nusantara-desk-yaml.surge.sh/miner.yaml
-  (SHA-256 `0xfe779f75bfc222021d45d241fea930f5675295265c0aaf7fdc0e74084d0b3419`,
+  (SHA-256 `0xd56ef1c3885203968910b4d7bfc3607b167a32f24e197b1bbf5f3524d122d712`,
   identical to `miner.yaml` in this repo)
 - Telegraph registration (Ethereum Sepolia testnet): registrationId **7086**,
   slug `nusantara-desk`, 19 intents, test-USDC bond $2.50 locked.
@@ -24,10 +24,18 @@ feeds where a second keyless source exists, and **fails closed** (HTTP
   now searches 18 EVM chains plus Bitcoin and Solana when no chain is
   given (see below), canonical parameter names were fixed
   (`tx_hash`, `from_currency`/`to_currency`, `record_type`), and a second
-  `updateMiner` re-registered the miner. As of this commit
-  (24 Dec 2026 evening WIB) node re-validation is **pending/running**
-  (19 intents queued, routable 0) — this repo does not claim
-  routable/active status.
+  `updateMiner` re-registered the miner. That round was rejected again
+  24 Dec 2026 20:50 WIB (`ONCHAIN_TX_LOOKUP_GENERAL`: answered 3 of 5,
+  1 of 5 graded close enough). Root cause, measured live: sequential RPC
+  fallback (up to 3 endpoints per chain at 3.5 s, 3 sequential search
+  waves, 6-8 s describe timeouts) made `/tx` take 10-16 s when one RPC
+  was slow from Workers egress, so the validator timed out. Fixed by
+  racing RPCs in parallel with short caps and searching all 18 chains in
+  one batch: live `/tx` now answers in roughly 0.4-1.5 s server-side
+  (found) and under ~2.6 s (not found), verified 17/17 + 21/21 other
+  intents on the deployed Workers version, and a third `updateMiner`
+  re-registered the miner. As of this commit node re-validation is
+  **pending** — this repo does not claim routable/active status.
 
 Cloudflare Workers cannot access peer certificates, so the live deployment
 declares **19 intents / 16 endpoints** and `/ssl` fails closed with 501.
@@ -104,8 +112,11 @@ Cloudflare Workers via `worker.mjs` + `wrangler.toml` (`npx wrangler deploy`).
   - updateMiner (multi-chain `/tx` + canonical params fix):
     `0x2fc4b62a9ad1a21e57b43b10a25d1de8bb2719bd358d2e917c90eb526d4822b4`
     (block 12402663, bond unchanged)
+  - updateMiner (parallel RPC racing / latency fix):
+    `0xf506aa8b25527392ba1b7d6711439c555c534b0e454219c7d7bd1a69fed68e3e`
+    (block 12403385, bond unchanged)
 - Post-fix live verification (24 Dec 2026 evening WIB, Workers version
-  `96eeb717`): **`/tx` 17 PASS / 0 FAIL** — real txs on
+  `93a59fe7`): **`/tx` 17 PASS / 0 FAIL** — real txs on
   Ethereum/Base/BSC/Polygon/Arbitrum/Sepolia with no chain parameter,
   contract creation, large value, reverted, a 2016 block-1,000,000 tx,
   Bitcoin genesis, a failed Solana tx, and negative controls

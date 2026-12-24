@@ -10,7 +10,8 @@ description: >
   failing closed instead of guessing: FX mid-market rates (ECB Frankfurter +
   open.er-api), crypto USD spot (Coinbase/Bitstamp/Kraken median), weather and air
   quality (Open-Meteo), EVM gas/balances/token supply/transaction receipts (public
-  JSON-RPC, 8 chains), URL impersonation and phishing verdicts with live DNS,
+  JSON-RPC raced in parallel across 18 EVM chains plus Bitcoin and Solana,
+  answering in about a second), URL impersonation and phishing verdicts with live DNS,
   Crossref academic search with DOIs, CVE records with CVSS, dual-resolver DNS,
   IP geolocation, DefiLlama TVL.
   Every answer carries verdict, confidence, reason, summary, as_of and named sources.

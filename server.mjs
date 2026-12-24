@@ -10,11 +10,12 @@ const PORT = (IS_NODE && process.env.PORT) || 8787;
 const TIMEOUT_MS = 8000;
 
 async function getJSON(url, opts = {}) {
-  const { timeoutMs, ...fetchOpts } = opts;
+  const { timeoutMs, signal: extSignal, ...fetchOpts } = opts;
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs || TIMEOUT_MS);
+  const signal = extSignal && typeof AbortSignal.any === "function" ? AbortSignal.any([ctl.signal, extSignal]) : ctl.signal;
   try {
-    const r = await fetch(url, { ...fetchOpts, signal: ctl.signal, headers: { accept: "application/json", "user-agent": "nusantara-desk-miner/1.0", ...(opts.headers || {}) } });
+    const r = await fetch(url, { ...fetchOpts, signal, headers: { accept: "application/json", "user-agent": "nusantara-desk-miner/1.0", ...(opts.headers || {}) } });
     const text = await r.text();
     let body; try { body = JSON.parse(text); } catch { body = text; }
     if (!r.ok) throw new Error(`upstream ${r.status} ${url.split("?")[0]}: ${String(text).slice(0, 160)}`);
@@ -119,24 +120,24 @@ async function geocode(q) {
   if (lat && lon) return { name: q.get("location") || `${lat},${lon}`, latitude: Number(lat), longitude: Number(lon), country: null };
   const location = need(q, "location");
   try {
-    const d = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`);
+    const d = await getJSON(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(location)}&count=1&language=en&format=json`, { timeoutMs: 3500 });
     if (!d.results?.length) throw new Error("no geocoding result");
     const r = d.results[0];
     return { name: r.name, latitude: r.latitude, longitude: r.longitude, country: r.country || null };
   } catch {
-    const d = await getJSON(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(location)}&format=json&limit=1`);
+    const d = await getJSON(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(location)}&format=json&limit=1`, { timeoutMs: 3500 });
     if (!Array.isArray(d) || !d.length) throw Object.assign(new Error(`location not resolvable: ${location}`), { status: 400 });
     return { name: d[0].display_name.split(",")[0], latitude: Number(d[0].lat), longitude: Number(d[0].lon), country: d[0].display_name.split(",").pop().trim() };
   }
 }
 async function metNorway(place) {
-  return getJSON(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${place.latitude.toFixed(4)}&lon=${place.longitude.toFixed(4)}`);
+  return getJSON(`https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${place.latitude.toFixed(4)}&lon=${place.longitude.toFixed(4)}`, { timeoutMs: 4000 });
 }
 async function hTemperature(q) {
   const place = await geocode(q);
   let d;
   try {
-    d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=auto`);
+    d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m&timezone=auto`, { timeoutMs: 4000 });
     if (typeof d.current?.temperature_2m !== "number") throw new Error("no current temperature");
   } catch (e) {
     // Open-Meteo free tier is per-IP daily-capped (observed HTTP 429); MET Norway
@@ -177,7 +178,7 @@ async function hForecast(q) {
   const days = Math.min(7, Math.max(1, Number(q.get("days") || 3)));
   let d;
   try {
-    d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=${days}&timezone=auto`);
+    d = await getJSON(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max&forecast_days=${days}&timezone=auto`, { timeoutMs: 4000 });
     if (!d.daily?.time?.length) throw new Error("no forecast");
   } catch (e) {
     const m = await metNorway(place);
@@ -220,7 +221,7 @@ async function hForecast(q) {
 }
 async function hAirQuality(q) {
   const place = await geocode(q);
-  const d = await getJSON(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.latitude}&longitude=${place.longitude}&current=pm2_5,pm10,ozone,us_aqi,european_aqi&timezone=auto`);
+  const d = await getJSON(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${place.latitude}&longitude=${place.longitude}&current=pm2_5,pm10,ozone,us_aqi,european_aqi&timezone=auto`, { timeoutMs: 4000 });
   const c = d.current || {};
   if (c.us_aqi == null && c.pm2_5 == null) throw new Error("Open-Meteo returned no air-quality reading");
   return envelope({
@@ -235,7 +236,7 @@ async function hAirQuality(q) {
 
 // ---------- EVM public RPC ----------
 const CHAINS = {
-  ethereum: { id: 1, symbol: "ETH", rpcs: ["https://rpc.mevblocker.io", "https://cloudflare-eth.com", "https://eth.drpc.org", "https://ethereum-rpc.publicnode.com"] },
+  ethereum: { id: 1, symbol: "ETH", rpcs: ["https://eth.drpc.org", "https://ethereum-rpc.publicnode.com", "https://cloudflare-eth.com", "https://rpc.mevblocker.io"] },
   base: { id: 8453, symbol: "ETH", rpcs: ["https://base.drpc.org", "https://base-rpc.publicnode.com", "https://mainnet.base.org"] },
   arbitrum: { id: 42161, symbol: "ETH", rpcs: ["https://arbitrum.drpc.org", "https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc"] },
   optimism: { id: 10, symbol: "ETH", rpcs: ["https://optimism.drpc.org", "https://optimism-rpc.publicnode.com", "https://mainnet.optimism.io"] },
@@ -264,26 +265,21 @@ function chainOf(q) {
   return { name, ...c };
 }
 async function rpc(chain, method, params) {
-  let lastErr;
-  for (const url of chain.rpcs) {
-    try {
-      const d = await getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
-      if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
-      return { result: d.result, rpc: url };
-    } catch (e) { lastErr = e; }
-  }
-  throw new Error(`all ${chain.name} RPCs failed for ${method}: ${lastErr?.message}`);
+  // Race up to 3 RPCs in parallel (first success wins, losers aborted).
+  // Sequential fallback with multi-second timeouts made /tx take 10-16s
+  // live when one RPC was slow from Workers egress (validator timeouts).
+  return rpcTry(chain, method, params, 3500);
 }
 const hexToBig = (h) => BigInt(h);
 async function hGas(q) {
   const chain = chainOf(q);
   const readings = [];
-  for (const url of chain.rpcs) {
+  await Promise.all(chain.rpcs.map(async (url) => {
     try {
-      const d = await getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_gasPrice", params: [] }) });
+      const d = await getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_gasPrice", params: [] }), timeoutMs: 2500 });
       if (d.result) readings.push({ rpc: url, gas_price_gwei: Number(BigInt(d.result)) / 1e9 });
-    } catch { /* try next */ }
-  }
+    } catch { /* other RPCs race in parallel */ }
+  }));
   if (!readings.length) throw new Error(`no ${chain.name} RPC answered eth_gasPrice`);
   const gwei = median(readings.map(r => r.gas_price_gwei));
   const block = await rpc(chain, "eth_blockNumber", []).catch(() => null);
@@ -381,21 +377,32 @@ const METHOD_NAMES = {
   "0x0162e2d0": "multicall(bytes[])", "0x1f0464d1": "multicall(bytes32,bytes[])",
 };
 const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-async function rpcTry(chain, method, params, timeoutMs = 6000, firstOnly = false) {
-  let lastErr;
-  for (const url of firstOnly ? chain.rpcs.slice(0, 3) : chain.rpcs) {
-    try {
-      const d = await getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), timeoutMs });
-      if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
-      return { result: d.result, rpc: url };
-    } catch (e) { lastErr = e; }
-  }
-  throw lastErr || new Error(`no RPC answered for ${chain.name}`);
+// Race RPCs in parallel: first successful JSON-RPC response wins (a null
+// result is a valid answer), losers are aborted. count = how many RPCs to
+// race (Workers free plan caps subrequests per request, so keep counts
+// small); offset/prefer pick which RPCs enter the race.
+async function rpcTry(chain, method, params, timeoutMs = 3000, firstOnly = false, offset = 0, prefer = null, count = null) {
+  let urls = chain.rpcs.slice(offset);
+  if (prefer && urls.includes(prefer)) urls = [prefer, ...urls.filter(u => u !== prefer)];
+  urls = urls.slice(0, count ?? (firstOnly ? 1 : 3));
+  if (!urls.length) throw new Error(`no RPC configured for ${chain.name}`);
+  return new Promise((resolve, reject) => {
+    let remaining = urls.length, settled = false, lastErr = null;
+    const ctls = urls.map(() => new AbortController());
+    urls.forEach((url, i) => {
+      getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), timeoutMs, signal: ctls[i].signal })
+        .then(d => {
+          if (d.error) throw new Error(d.error.message || JSON.stringify(d.error));
+          if (!settled) { settled = true; ctls.forEach((c, j) => { if (j !== i) c.abort(); }); resolve({ result: d.result, rpc: url }); }
+        })
+        .catch(e => { lastErr = e; if (--remaining === 0 && !settled) reject(lastErr || new Error(`no RPC answered for ${chain.name}`)); });
+    });
+  });
 }
-async function tokenMeta(chain, token) {
+async function tokenMeta(chain, token, prefer = null) {
   const [dec, sym] = await Promise.all([
-    rpcTry(chain, "eth_call", [{ to: token, data: "0x313ce567" }, "latest"], 4000).catch(() => null),
-    rpcTry(chain, "eth_call", [{ to: token, data: "0x95d89b41" }, "latest"], 4000).catch(() => null),
+    rpcTry(chain, "eth_call", [{ to: token, data: "0x313ce567" }, "latest"], 1600, true, 0, prefer).catch(() => null),
+    rpcTry(chain, "eth_call", [{ to: token, data: "0x95d89b41" }, "latest"], 1600, true, 0, prefer).catch(() => null),
   ]);
   let decimals = 18, symbol = "tokens";
   try { if (dec?.result) decimals = Number(BigInt(dec.result)); } catch { /* keep */ }
@@ -405,16 +412,16 @@ async function tokenMeta(chain, token) {
 }
 async function describeEvmTx(chain, hash, t, rpcUrl) {
   const [receipt, head, block] = await Promise.all([
-    rpcTry(chain, "eth_getTransactionReceipt", [hash]).catch(() => ({ result: null })),
-    rpcTry(chain, "eth_blockNumber", []).catch(() => ({ result: null })),
-    t.blockNumber ? rpcTry(chain, "eth_getBlockByNumber", [t.blockNumber, false]).catch(() => ({ result: null })) : Promise.resolve({ result: null }),
+    rpcTry(chain, "eth_getTransactionReceipt", [hash], 3200, false, 0, rpcUrl).catch(() => ({ result: null })),
+    rpcTry(chain, "eth_blockNumber", [], 2500, false, 0, rpcUrl, 2).catch(() => ({ result: null })),
+    t.blockNumber ? rpcTry(chain, "eth_getBlockByNumber", [t.blockNumber, false], 3200, false, 0, rpcUrl).catch(() => ({ result: null })) : Promise.resolve({ result: null }),
   ]);
   let r = receipt.result;
   const blockNumber = t.blockNumber ? Number(BigInt(t.blockNumber)) : null;
   if (!r && blockNumber) {
     // Mined tx but receipt fetch failed transiently: retry once before
     // claiming anything (never report a mined tx as pending).
-    r = (await rpcTry(chain, "eth_getTransactionReceipt", [hash], 8000).catch(() => ({ result: null }))).result;
+    r = (await rpcTry(chain, "eth_getTransactionReceipt", [hash], 3200, false, 0, rpcUrl).catch(() => ({ result: null }))).result;
   }
   const headNum = head.result ? Number(BigInt(head.result)) : null;
   const input0 = t.input || t.data || "0x";
@@ -436,9 +443,9 @@ async function describeEvmTx(chain, hash, t, rpcUrl) {
   const method = selector ? (METHOD_NAMES[selector] || null) : null;
   // Decode ERC-20 Transfer logs (cap distinct tokens for metadata lookups).
   const rawTransfers = (r?.logs || []).filter(l => (l.topics?.[0] || "").toLowerCase() === TRANSFER_TOPIC && l.topics.length >= 3);
-  const tokenAddrs = [...new Set(rawTransfers.map(l => l.address.toLowerCase()))].slice(0, 4);
+  const tokenAddrs = [...new Set(rawTransfers.map(l => l.address.toLowerCase()))].slice(0, 3);
   const metas = {};
-  await Promise.all(tokenAddrs.map(async a => { metas[a] = await tokenMeta(chain, a).catch(() => ({ decimals: 18, symbol: "tokens" })); }));
+  await Promise.all(tokenAddrs.map(async a => { metas[a] = await tokenMeta(chain, a, rpcUrl).catch(() => ({ decimals: 18, symbol: "tokens" })); }));
   const tokenTransfers = rawTransfers.slice(0, 10).map(l => {
     const meta = metas[l.address.toLowerCase()] || { decimals: 18, symbol: "tokens" };
     const raw = BigInt(l.data && l.data !== "0x" ? l.data : "0x0");
@@ -469,10 +476,13 @@ async function describeEvmTx(chain, hash, t, rpcUrl) {
   });
 }
 async function hTxBitcoin(txid) {
+  // Race two explorers (3s cap); third only if both fail. Sequential 9s
+  // timeouts could stall a bare-64-hex lookup for ~27s.
   let d = null, source = null;
-  for (const base of ["https://btcscan.org/api", "https://blockstream.info/api", "https://mempool.space/api"]) {
-    try { d = await getJSON(`${base}/tx/${txid}`, { timeoutMs: 9000 }); source = base; break; } catch { /* next */ }
-  }
+  const bases = ["https://btcscan.org/api", "https://blockstream.info/api", "https://mempool.space/api"];
+  const attempt = (base) => getJSON(`${base}/tx/${txid}`, { timeoutMs: 3000 }).then(r => ({ r, base }));
+  try { const w = await Promise.any([attempt(bases[0]), attempt(bases[1])]); d = w.r; source = w.base; }
+  catch { try { const w = await attempt(bases[2]); d = w.r; source = w.base; } catch { /* not found / unreachable */ } }
   if (!d || !d.txid) return null;
   const inSats = (d.vin || []).reduce((s, v) => s + (v.prevout?.value || 0), 0);
   const outSats = (d.vout || []).reduce((s, v) => s + (v.value || 0), 0);
@@ -496,11 +506,12 @@ async function hTxSolana(sig) {
   // three endpoints in parallel and retry once; first non-null result wins.
   const urls = ["https://solana-mainnet.gateway.tatum.io", "https://api.mainnet-beta.solana.com", "https://solana-rpc.publicnode.com", "https://api.mainnet.solana.com"];
   let d = null; const solanaErrors = [];
-  for (let round = 0; round < 2 && !d; round++) {
-    const attempts = urls.flatMap(url => [1, 0].map(ver =>
-      getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [sig, { encoding: "json", maxSupportedTransactionVersion: ver, commitment: "confirmed" }] }), timeoutMs: 8000 })
+  for (const ver of [1, 0]) {
+    if (d) break;
+    const attempts = urls.map(url =>
+      getJSON(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [sig, { encoding: "json", maxSupportedTransactionVersion: ver, commitment: "confirmed" }] }), timeoutMs: 3500 })
         .then(r => r.result ? { ok: r.result } : { err: `${url.split("/")[2]} v${ver}: ${r.error ? JSON.stringify(r.error).slice(0, 80) : "null result"}` })
-        .catch(e => ({ err: `${url.split("/")[2]} v${ver}: ${e.message.slice(0, 80)}` }))));
+        .catch(e => ({ err: `${url.split("/")[2]} v${ver}: ${e.message.slice(0, 80)}` })));
     const results = await Promise.all(attempts);
     d = results.find(r => r.ok)?.ok || null;
     if (!d) solanaErrors.push(...results.map(r => r.err));
@@ -556,45 +567,54 @@ async function hTx(q) {
     return describeEvmTx(chain, hash, tx.result, tx.rpc);
   }
   // No chain named (the canonical ONCHAIN_TX_LOOKUP_GENERAL request carries
-  // only tx_hash): search supported EVM chains in priority waves of six,
-  // first RPC per chain, exiting as soon as a chain has the tx. Bare 64-hex
-  // ids also check Bitcoin in the first wave.
-  const waves = [
-    ["ethereum", "base", "arbitrum", "polygon", "bsc", "optimism"],
-    ["avalanche", "linea", "scroll", "gnosis", "zksync", "blast"],
-    ["mantle", "celo", "fantom", "cronos", "moonbeam", "sepolia"],
-  ];
-  const evmNames = waves.flat();
-  let answered = 0, searched = 0;
-  const searchWave = (jobs) => new Promise(resolve => {
+  // only tx_hash): search ALL supported EVM chains in ONE parallel batch,
+  // one primary RPC per chain with a 2.2s cap, exiting the moment a chain
+  // has the tx. The old 3 sequential waves of 6 (each RPC tried up to 3
+  // endpoints at 3.5s) took 10-16s live and the validator timed out on
+  // 2 of 5 asks. Chains whose primary RPC errors (not null) get one retry
+  // on their second RPC, only if nothing was found. Bare 64-hex ids also
+  // check Bitcoin in the same batch. Subrequests: 18 search + <=9 describe
+  // race + <=6 token-meta = well under the Workers free-plan cap of 50.
+  const evmNames = ["ethereum", "base", "arbitrum", "polygon", "bsc", "optimism",
+    "avalanche", "linea", "scroll", "gnosis", "zksync", "blast",
+    "mantle", "celo", "fantom", "cronos", "moonbeam", "sepolia"];
+  let answered = 0;
+  const searchBatch = (jobs) => new Promise(resolve => {
     let remaining = jobs.length, done = false;
-    if (!remaining) return resolve(null);
+    const errors = [];
+    if (!remaining) return resolve({ hit: null, errors });
     for (const job of jobs) {
       job.then(hit => {
-        searched++;
-        if (hit && !done) { done = true; resolve(hit); }
-        else if (--remaining === 0 && !done) resolve(null);
-      }, () => { searched++; if (--remaining === 0 && !done) resolve(null); });
+        if (hit?.error) errors.push(hit.error);
+        else answered++;
+        if (hit && !hit.error && !done) { done = true; resolve({ hit, errors }); }
+        else if (--remaining === 0 && !done) resolve({ hit: null, errors });
+      }, () => { if (--remaining === 0 && !done) resolve({ hit: null, errors }); });
     }
   });
-  for (let w = 0; w < waves.length; w++) {
-    const jobs = waves[w].map(async name => {
-      const chain = { name, ...CHAINS[name] };
-      const tx = await rpcTry(chain, "eth_getTransactionByHash", [hash], 3500, true);
-      answered++;
+  const chainJob = (name, offset) => (async () => {
+    const chain = { name, ...CHAINS[name] };
+    // Top-6 priority chains race 2 RPCs; the rest 1 (+1 retry on error).
+    const count = offset === 0 && evmNames.indexOf(name) < 6 ? 2 : offset > 0 ? 2 : 1;
+    try {
+      const tx = await rpcTry(chain, "eth_getTransactionByHash", [hash], offset === 0 ? 2200 : 1600, false, offset, null, count);
       return tx.result ? { chain, tx } : null;
-    });
-    if (w === 0 && isBare64) jobs.push(hTxBitcoin(rawHash.toLowerCase()).then(r => { answered++; return r ? { bitcoin: r } : null; }));
-    const hit = await searchWave(jobs);
-    if (hit?.chain) return describeEvmTx(hit.chain, hash, hit.tx.result, hit.tx.rpc);
-    if (hit?.bitcoin) return hit.bitcoin;
+    } catch { return { error: name }; }
+  })();
+  const jobs = evmNames.map(name => chainJob(name, 0));
+  if (isBare64) jobs.push(hTxBitcoin(rawHash.toLowerCase()).then(r => r ? { bitcoin: r } : null).catch(() => null));
+  let { hit, errors } = await searchBatch(jobs);
+  if (!hit && errors.length) {
+    const retry = await searchBatch(errors.map(name => chainJob(name, 1)));
+    hit = retry.hit;
   }
-  if (isBare64) { const btc = await hTxBitcoin(rawHash.toLowerCase()).catch(() => null); if (btc) return btc; }
+  if (hit?.chain) return describeEvmTx(hit.chain, hash, hit.tx.result, hit.tx.rpc);
+  if (hit?.bitcoin) return hit.bitcoin;
   return envelope({
     answer: `Transaction ${hash} was not found on any searched chain (${evmNames.join(", ")}${isBare64 ? ", bitcoin" : ""}).`,
     verdict: "not_found", hash, tx_hash: hash, status: "not_found", chains_searched: evmNames,
     confidence: answered >= evmNames.length / 2 ? 0.95 : 0.6,
-    reason: `eth_getTransactionByHash returned null on ${answered} of ${searched} chain searches.`,
+    reason: `eth_getTransactionByHash returned null on ${answered} of ${evmNames.length} chain searches.`,
     summary: "Transaction not found on searched chains.", sources: [{ rpc: "public JSON-RPC endpoints per chain" }],
   });
 }
@@ -658,7 +678,13 @@ async function hUrlScan(q) {
 async function hAcademic(q) {
   const query = need(q, "query");
   const rows = Math.min(10, Math.max(1, Number(q.get("limit") || 5)));
-  const d = await getJSON(`https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(query)}&rows=${rows}&select=DOI,title,author,published,container-title,is-referenced-by-count,URL,type`);
+  // Race two Crossref query variants; single-upstream latency spiked to
+  // ~6.7s live, which risks validator timeouts on this intent too.
+  const sel = "DOI,title,author,published,container-title,is-referenced-by-count,URL,type";
+  const d = await Promise.any([
+    getJSON(`https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(query)}&rows=${rows}&select=${sel}`, { timeoutMs: 6000 }),
+    getJSON(`https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=${rows}&select=${sel}&sort=relevance`, { timeoutMs: 6000 }),
+  ]);
   const items = (d.message?.items || []).map(it => ({
     title: it.title?.[0] || null, doi: it.DOI || null,
     authors: (it.author || []).slice(0, 5).map(a => [a.given, a.family].filter(Boolean).join(" ")),
