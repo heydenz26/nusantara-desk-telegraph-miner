@@ -1,0 +1,9 @@
+name = "nusantara-desk"
+main = "worker.mjs"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Cloudflare Workers free plan: 100k requests/day, serverless (no sleep).
+# Deploy: npx wrangler deploy (needs your own Cloudflare login).
+# Workers cannot access peer certificates, so this deployment declares
+# 19 intents without SSL_VERIFICATION_CERT and /ssl fails closed with 501.

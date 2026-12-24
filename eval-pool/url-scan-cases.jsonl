@@ -1,0 +1,30 @@
+{"url": "https://www.binance.com/en", "expected": "likely_safe", "rationale": "official Binance domain"}
+{"url": "https://www.coinbase.com/price/bitcoin", "expected": "likely_safe", "rationale": "official Coinbase domain"}
+{"url": "https://metamask.io/download/", "expected": "likely_safe", "rationale": "official MetaMask domain"}
+{"url": "https://app.uniswap.org/swap", "expected": "likely_safe", "rationale": "official Uniswap subdomain"}
+{"url": "https://www.google.com/search?q=telegraph", "expected": "likely_safe", "rationale": "official Google domain"}
+{"url": "https://en.wikipedia.org/wiki/Ethereum", "expected": "likely_safe", "rationale": "Wikipedia"}
+{"url": "https://github.com/telegraphprotocol", "expected": "likely_safe", "rationale": "GitHub"}
+{"url": "https://ethereum.org/en/wallets/", "expected": "likely_safe", "rationale": "official Ethereum domain"}
+{"url": "https://open-meteo.com/en/docs", "expected": "likely_safe", "rationale": "Open-Meteo docs"}
+{"url": "https://example.com/", "expected": "likely_safe", "rationale": "IANA example domain"}
+{"url": "https://binance-airdrop-claim.xyz/verify-wallet", "expected": "dangerous", "rationale": "Binance impersonation + airdrop/claim bait + .xyz"}
+{"url": "https://metamask-verify-wallet.top/recovery", "expected": "dangerous", "rationale": "MetaMask impersonation + seed-recovery bait"}
+{"url": "https://coinbase-recovery-seed.click/validate", "expected": "dangerous", "rationale": "Coinbase impersonation + seed bait"}
+{"url": "https://uniswap-airdrop-free.quest/claim", "expected": "dangerous", "rationale": "Uniswap impersonation + free airdrop bait"}
+{"url": "https://ledger-recovery-validate.site/sync-wallet", "expected": "dangerous", "rationale": "Ledger impersonation + recovery bait"}
+{"url": "https://trustwallet-sync-wallet.online/connect-wallet", "expected": "dangerous", "rationale": "TrustWallet impersonation + sync-wallet bait"}
+{"url": "https://okx-bonus-claim.fun/airdrop", "expected": "dangerous", "rationale": "OKX impersonation + bonus claim bait"}
+{"url": "https://discord-free-gift.live/claim", "expected": "dangerous", "rationale": "Discord impersonation + free gift bait"}
+{"url": "https://paypal-secure-verify.top/login", "expected": "dangerous", "rationale": "PayPal impersonation"}
+{"url": "https://apple-id-recovery.click/verify", "expected": "dangerous", "rationale": "Apple impersonation + recovery bait"}
+{"url": "https://bybit-airdrop-bonus.xyz/claim", "expected": "dangerous", "rationale": "Bybit impersonation + airdrop bonus bait"}
+{"url": "https://phantom-wallet-recovery.site/seed", "expected": "dangerous", "rationale": "Phantom impersonation + seed bait"}
+{"url": "https://galxe-airdrop-claim.quest/reward", "expected": "dangerous", "rationale": "Galxe impersonation + airdrop claim bait"}
+{"url": "https://layerzero-airdrop-free.xyz/claim", "expected": "dangerous", "rationale": "LayerZero impersonation + free airdrop bait"}
+{"url": "https://bit.ly/3xYzAbc", "expected": "suspicious", "rationale": "URL shortener hides destination"}
+{"url": "https://tinyurl.com/free-crypto-bonus", "expected": "suspicious", "rationale": "shortener + bait path"}
+{"url": "https://free-airdrop-claims.xyz/reward", "expected": "dangerous", "rationale": "free airdrop claim bait host + high-abuse TLD + NXDOMAIN construction; no legitimate operator"}
+{"url": "http://203.0.113.10/login", "expected": "dangerous", "rationale": "raw IP host + plain HTTP (TEST-NET-3 documentation address)"}
+{"url": "https://xn--binance-9we.com/claim", "expected": "dangerous", "rationale": "punycode homograph containing Binance brand + claim bait; registrable domain is not binance.com"}
+{"url": "https://secure-login-verify-account.top/update", "expected": "suspicious", "rationale": "credential-harvest wording + high-abuse TLD"}

@@ -1,0 +1,361 @@
+# Nusantara Desk miner YAML — Telegraph Miner Standard V2.
+version: "1"
+kind: miner
+slug: nusantara-desk
+protocol: generic
+name: Nusantara Desk — cross-checked deterministic intelligence
+description: >
+  Deterministic, source-cited answers read live at question time from keyless public
+  sources, cross-checked across two or more independent feeds where available and
+  failing closed instead of guessing: FX mid-market rates (ECB Frankfurter +
+  open.er-api), crypto USD spot (Coinbase/Bitstamp/Kraken median), weather and air
+  quality (Open-Meteo), EVM gas/balances/token supply/transaction receipts (public
+  JSON-RPC, 8 chains), URL impersonation and phishing verdicts with live DNS,
+  Crossref academic search with DOIs, CVE records with CVSS, dual-resolver DNS,
+  IP geolocation, DefiLlama TVL.
+  Every answer carries verdict, confidence, reason, summary, as_of and named sources.
+base_url: https://nusantara-desk.lostdenz2601.workers.dev
+cache_ttl_sec: 30
+rate_limit_per_sec: 5
+circuit_threshold: 5
+circuit_cooldown_seconds: 30
+errors:
+  message_path: error
+endpoints:
+  - path: /fx
+    external_path: /fx
+    method: GET
+    description: "Current USD mid-market exchange rate for EUR, CAD or SEK: how many units of the currency one US dollar buys. Median of Frankfurter (ECB reference) and open.er-api.com, read live; response field rate is units per 1 USD."
+    intents: [FX_NOW_EUR, FX_NOW_CAD, FX_NOW_SEK]
+    params:
+      query:
+        required:
+          - name: currency
+            type: string
+            intents: ["*"]
+            description: "Quote currency code quoted per US dollar: EUR, CAD or SEK, upper case."
+  - path: /convert
+    external_path: /convert
+    method: GET
+    description: "Convert an amount between two fiat currencies at the live mid-market rate (Frankfurter/ECB + open.er-api.com median). Returns rate and converted_amount."
+    intents: [CURRENCY_EXCHANGE_CONVERT]
+    params:
+      query:
+        required:
+          - name: amount
+            type: number
+            intents: ["*"]
+            description: "Amount to convert, e.g. 100."
+          - name: from
+            type: string
+            intents: ["*"]
+            description: "Source currency ISO 4217 code, upper case, e.g. USD."
+          - name: to
+            type: string
+            intents: ["*"]
+            description: "Target currency ISO 4217 code, upper case, e.g. IDR."
+  - path: /crypto-price
+    external_path: /crypto-price
+    method: GET
+    description: "Current spot price of a crypto asset in US dollars. Median of Coinbase, Bitstamp and Kraken public tickers read live; refuses when venues disagree by more than 200 bps. Response field price_usd."
+    intents: [CRYPTO_PRICE_USD]
+    params:
+      query:
+        required:
+          - name: symbol
+            type: string
+            intents: ["*"]
+            description: "Asset ticker or common name, e.g. BTC, ETH, SOL, BNB, XRP, bitcoin, ethereum."
+  - path: /temperature
+    external_path: /temperature
+    method: GET
+    description: "Current air temperature in degrees Celsius for a named city or lat/lon, from Open-Meteo current conditions. Response field temperature_celsius."
+    intents: [WEATHER_CHECK_TEMPERATURE]
+    params:
+      query:
+        required:
+          - name: location
+            type: string
+            intents: ["*"]
+            description: "City or place name, e.g. London, Karachi, Tokyo, Jakarta."
+        optional:
+          - name: lat
+            type: number
+            intents: ["*"]
+            description: "Latitude -90 to 90, alternative to location."
+          - name: lon
+            type: number
+            intents: ["*"]
+            description: "Longitude -180 to 180, alternative to location."
+  - path: /forecast
+    external_path: /forecast
+    method: GET
+    description: "Daily weather forecast (min/max temperature Celsius, precipitation probability, max wind) for a named city, from Open-Meteo."
+    intents: [WEATHER_FORECAST_GENERAL]
+    params:
+      query:
+        required:
+          - name: location
+            type: string
+            intents: ["*"]
+            description: "City or place name, e.g. Jakarta."
+        optional:
+          - name: days
+            type: integer
+            intents: ["*"]
+            description: "Forecast days 1 to 7, default 3."
+  - path: /air-quality
+    external_path: /air-quality
+    method: GET
+    description: "Current air quality for a named city: US AQI, European AQI, PM2.5, PM10 and ozone from Open-Meteo air-quality model."
+    intents: [AIR_QUALITY_INDEX_GENERAL]
+    params:
+      query:
+        required:
+          - name: location
+            type: string
+            intents: ["*"]
+            description: "City or place name, e.g. Jakarta."
+  - path: /gas-price
+    external_path: /gas-price
+    method: GET
+    description: "Current EVM gas price in gwei for a named chain, median eth_gasPrice from public JSON-RPC endpoints. Chains: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, sepolia. Response field gas_price_gwei."
+    intents: [GAS_PRICE_GENERAL]
+    params:
+      query:
+        required:
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain name lower case: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche or sepolia."
+  - path: /wallet-balance
+    external_path: /wallet-balance
+    method: GET
+    description: "Native-coin or ERC-20 balance of an EVM wallet address on a named chain, read live via public JSON-RPC (eth_getBalance / balanceOf). Pass token contract address for ERC-20."
+    intents: [WALLET_BALANCE_CHECK_GENERAL]
+    params:
+      query:
+        required:
+          - name: address
+            type: string
+            intents: ["*"]
+            description: "0x-prefixed 40-hex EVM wallet address."
+        optional:
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain name lower case, default ethereum."
+          - name: token
+            type: string
+            intents: ["*"]
+            description: "Optional ERC-20 contract address 0x-prefixed 40-hex."
+  - path: /token-supply
+    external_path: /token-supply
+    method: GET
+    description: "ERC-20 total supply with decimals and symbol applied, read live via eth_call totalSupply at the latest block of a named chain."
+    intents: [TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL]
+    params:
+      query:
+        required:
+          - name: token
+            type: string
+            intents: ["*"]
+            description: "ERC-20 contract address, 0x-prefixed 40-hex."
+        optional:
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain name lower case, default ethereum."
+  - path: /tx
+    external_path: /tx
+    method: GET
+    description: "Look up an EVM transaction by hash on a named chain: status (success/reverted/pending/not_found), from, to, native value, block, confirmations, gas used and fee, from public JSON-RPC receipt."
+    intents: [ONCHAIN_TX_LOOKUP_GENERAL]
+    params:
+      query:
+        required:
+          - name: hash
+            type: string
+            intents: ["*"]
+            description: "0x-prefixed 64-hex transaction hash."
+        optional:
+          - name: chain
+            type: string
+            intents: ["*"]
+            description: "Chain name lower case, default ethereum."
+  - path: /url-scan
+    external_path: /url-scan
+    method: GET
+    description: "Safety verdict for a URL: deterministic checks for brand impersonation against official domains, punycode homographs, URL shorteners, high-abuse TLDs, bait words (airdrop/claim/verify-wallet), embedded credentials, plus live DNS resolution. Returns verdict dangerous/suspicious/likely_safe, safe boolean, risk_score 0-100 and findings."
+    intents: [URL_SCAN_VERDICT, URL_SAFE_GENERAL]
+    params:
+      query:
+        required:
+          - name: url
+            type: string
+            intents: ["*"]
+            description: "Full URL to check, e.g. https://example.com/path."
+  - path: /academic-search
+    external_path: /academic-search
+    method: GET
+    description: "Scholarly literature search via Crossref: title, authors, year, venue, citation count and resolvable DOI for each work."
+    intents: [ACADEMIC_SEARCH_GENERAL]
+    params:
+      query:
+        required:
+          - name: query
+            type: string
+            intents: ["*"]
+            description: "Bibliographic search query, e.g. CRISPR gene editing."
+        optional:
+          - name: limit
+            type: integer
+            intents: ["*"]
+            description: "Number of results 1 to 10, default 5."
+  - path: /cve
+    external_path: /cve
+    method: GET
+    description: "CVE record lookup from CVE.org services: title, description, CVSS base score, severity, vector, affected vendor/product, publication state."
+    intents: [CVE_LOOKUP_CVSS]
+    params:
+      query:
+        required:
+          - name: id
+            type: string
+            intents: ["*"]
+            description: "CVE identifier, e.g. CVE-2021-44228."
+  - path: /dns
+    external_path: /dns
+    method: GET
+    description: "DNS records for a hostname compared across Cloudflare and Google DNS-over-HTTPS resolvers, with resolver agreement flag."
+    intents: [DNS_RECORD_LOOKUP_GENERAL]
+    params:
+      query:
+        required:
+          - name: name
+            type: string
+            intents: ["*"]
+            description: "Hostname, e.g. example.com."
+        optional:
+          - name: type
+            type: string
+            intents: ["*"]
+            description: "Record type: A, AAAA, MX, TXT, NS, CNAME, SOA or CAA. Default A."
+  - path: /ip-geo
+    external_path: /ip-geo
+    method: GET
+    description: "Geolocation of an IP address: country, region, city, coordinates, ISP, ASN and timezone from ipwho.is, ipinfo.io or db-ip keyless sources (first that answers)."
+    intents: [IP_GEOLOCATION_GENERAL]
+    params:
+      query:
+        required:
+          - name: ip
+            type: string
+            intents: ["*"]
+            description: "IPv4 or IPv6 address, e.g. 8.8.8.8."
+  - path: /tvl
+    external_path: /tvl
+    method: GET
+    description: "Total value locked in USD for a DeFi protocol from DefiLlama public API, read live."
+    intents: [TVL_LOOKUP_GENERAL]
+    params:
+      query:
+        required:
+          - name: protocol
+            type: string
+            intents: ["*"]
+            description: "DefiLlama protocol slug lower case, e.g. aave, uniswap, lido."
+semantics:
+  signal_mapping:
+    confidence_field: confidence
+    label_field: verdict
+    reason_field: reason
+  supported_intents:
+    - FX_NOW_EUR
+    - FX_NOW_CAD
+    - FX_NOW_SEK
+    - CURRENCY_EXCHANGE_CONVERT
+    - CRYPTO_PRICE_USD
+    - WEATHER_CHECK_TEMPERATURE
+    - WEATHER_FORECAST_GENERAL
+    - AIR_QUALITY_INDEX_GENERAL
+    - GAS_PRICE_GENERAL
+    - WALLET_BALANCE_CHECK_GENERAL
+    - TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL
+    - ONCHAIN_TX_LOOKUP_GENERAL
+    - URL_SCAN_VERDICT
+    - URL_SAFE_GENERAL
+    - ACADEMIC_SEARCH_GENERAL
+    - CVE_LOOKUP_CVSS
+    - DNS_RECORD_LOOKUP_GENERAL
+    - IP_GEOLOCATION_GENERAL
+    - TVL_LOOKUP_GENERAL
+intent_mapping:
+  FX_NOW_EUR:
+    endpoint: /fx
+    input:
+      currency: { from: const, value: EUR }
+    output:
+      rate: { path: rate }
+  FX_NOW_CAD:
+    endpoint: /fx
+    input:
+      currency: { from: const, value: CAD }
+    output:
+      rate: { path: rate }
+  FX_NOW_SEK:
+    endpoint: /fx
+    input:
+      currency: { from: const, value: SEK }
+    output:
+      rate: { path: rate }
+input_schema:
+  type: object
+  description: >-
+    Union of the query parameters across all endpoints; each endpoint reads
+    only the parameters named in its own params block. No parameter is
+    required at this level because the required set differs per endpoint.
+  properties:
+    address: { type: string, description: "EVM wallet address. Used by /wallet-balance." }
+    amount: { type: number, description: "Amount to convert. Used by /convert." }
+    chain: { type: string, description: "EVM chain name, e.g. ethereum, base, arbitrum, bsc. Used by the on-chain endpoints." }
+    currency: { type: string, description: "Quote currency code EUR, CAD or SEK. Used by /fx." }
+    days: { type: integer, description: "Forecast days 1 to 7. Used by /forecast." }
+    from: { type: string, description: "Source currency ISO 4217 code. Used by /convert." }
+    hash: { type: string, description: "0x-prefixed transaction hash. Used by /tx." }
+    host: { type: string, description: "Hostname. Used by /ssl in node mode." }
+    id: { type: string, description: "CVE identifier, e.g. CVE-2021-44228. Used by /cve." }
+    ip: { type: string, description: "IPv4 or IPv6 address. Used by /ip-geo." }
+    lat: { type: number, description: "Latitude -90 to 90, alternative to location." }
+    limit: { type: integer, description: "Maximum results. Used by /academic-search." }
+    location: { type: string, description: "City or place name. Used by the weather and air-quality endpoints." }
+    lon: { type: number, description: "Longitude -180 to 180, alternative to location." }
+    name: { type: string, description: "Domain name. Used by /dns." }
+    protocol: { type: string, description: "DefiLlama protocol slug, e.g. aave. Used by /tvl." }
+    query: { type: string, description: "Free-text search query. Used by /academic-search." }
+    symbol: { type: string, description: "Crypto asset ticker or name, e.g. BTC. Used by /crypto-price." }
+    to: { type: string, description: "Target currency ISO 4217 code. Used by /convert." }
+    token: { type: string, description: "Token symbol or contract address. Used by /token-supply." }
+    type: { type: string, description: "DNS record type A, AAAA, MX, TXT, NS, CNAME, SOA or CAA. Used by /dns." }
+    url: { type: string, description: "Absolute URL to scan. Used by /url-scan." }
+output_schema:
+  type: object
+  description: >-
+    Every endpoint returns the common fields below plus endpoint-specific
+    named fields (for example rate, converted_amount, price_usd,
+    temperature_celsius, risk_score). Failures are real HTTP errors with
+    confidence 0 instead of guessed values.
+  properties:
+    as_of: { type: string, description: "ISO 8601 timestamp of the reading." }
+    confidence: { type: number, description: "Confidence 0 to 1; 0 on failure." }
+    answer: { type: string, description: "Human-readable answer sentence." }
+    verdict: { type: string, description: "Machine-readable verdict or status label for the endpoint." }
+    reason: { type: string, description: "Why the verdict was reached, including method and limits." }
+    summary: { type: string, description: "One-line summary of the answer." }
+    sources: { type: array, description: "Named public sources actually read for this answer." }
+    rate: { type: number, description: "Exchange rate where applicable." }
+    converted_amount: { type: number, description: "Converted amount where applicable." }
+    price_usd: { type: number, description: "Crypto spot price in USD where applicable." }
+    temperature_celsius: { type: number, description: "Air temperature in Celsius where applicable." }
+    risk_score: { type: number, description: "URL risk score 0 to 100 where applicable." }
+    safe: { type: boolean, description: "URL safety flag where applicable." }

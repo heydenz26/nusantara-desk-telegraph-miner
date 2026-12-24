@@ -1,0 +1,1 @@
+{"description":"Nusantara Desk Telegraph miner: 20 canonical intents, Node stdlib only, no API keys (19 on Cloudflare Workers, SSL intent needs Node host).","engines":{"node":">=20"},"name":"nusantara-desk-miner","private":true,"scripts":{"start":"node server.mjs","test":"node test.mjs"},"type":"module","version":"1.0.0"}
