@@ -71,7 +71,7 @@ endpoints:
   - path: /temperature
     external_path: /temperature
     method: GET
-    description: "Current air temperature for a named city or lat/lon, from Open-Meteo current conditions with MET Norway fallback. Response fields temperature_celsius and temperature_fahrenheit; answer states both units."
+    description: "Current air temperature for a named city or lat/lon. Median of live readings raced across Open-Meteo best_match/ECMWF/ICON models, MET Norway, wttr.in and the nearest METAR station observation (lapse-adjusted), outlier-trimmed. Response fields temperature_celsius and temperature_fahrenheit; answer states both units."
     intents: [WEATHER_CHECK_TEMPERATURE]
     params:
       query:
@@ -121,7 +121,7 @@ endpoints:
   - path: /gas-price
     external_path: /gas-price
     method: GET
-    description: "Current gas price and fee level for a chain: median eth_gasPrice in gwei and wei, EIP-1559 base fee, median priority fee over the latest 5 blocks, suggested max fee, standard 21000-gas transfer cost in the native coin, and whether fees are very low, low, moderate, high or very high, read live from public JSON-RPC endpoints. Chains: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll, gnosis, sonic, unichain, zora, berachain, ink, worldchain, sepolia, plus solana (base fee lamports per signature plus median priority fee) and bitcoin (sat/vB fee tiers). The verbatim question may be passed as query instead, e.g. how much a transfer costs on Polygon or whether fees are high on Base. Response fields gas_price_gwei, base_fee_gwei, priority_fee_gwei, suggested_max_fee_gwei, transfer_cost_native, fee_level."
+    description: "Current gas price and fee level for a chain: consensus of gas-price definitions read live (median eth_gasPrice across public RPCs, EIP-1559 base fee plus median priority fee, and the Etherscan gas oracle Propose price where available) in gwei and wei, EIP-1559 base fee, median priority fee over the latest 5 blocks, suggested max fee, standard 21000-gas transfer cost in the native coin, and whether fees are very low, low, moderate, high or very high, read live from public JSON-RPC endpoints. Chains: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll, gnosis, sonic, unichain, zora, berachain, ink, worldchain, sepolia, plus solana (base fee lamports per signature plus median priority fee) and bitcoin (sat/vB fee tiers). The verbatim question may be passed as query instead, e.g. how much a transfer costs on Polygon or whether fees are high on Base. Response fields gas_price_gwei, base_fee_gwei, priority_fee_gwei, suggested_max_fee_gwei, transfer_cost_native, fee_level."
     intents: [GAS_PRICE_GENERAL]
     params:
       query:

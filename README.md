@@ -12,17 +12,20 @@ exists, and **fails closed** (HTTP 400/502, `confidence: 0`, explicit
 
 - Service: https://nusantara-desk.lostdenz2601.workers.dev (Cloudflare Workers)
 - Miner YAML: https://nusantara-desk-yaml.surge.sh/miner.yaml
-  (SHA-256 `0xe07fb51a9adb66f573add7b8518cd01d42e36750ccf508f44fad6432be84d09a`,
+  (SHA-256 `0x6f03a6f79222d106feb5b19e82271dad2f053c210c3c3aa1e1d9f4eaae462575`,
   byte-identical to `miner.yaml` in this repo; `server.mjs` in this repo is
   byte-identical to the deployed Worker code, SHA-256
-  `39a5a4cafdfd642d6934cbb1702e6d47ce9f2f2f50e153b94f5d61dd8b3954a1`)
+  `025bbeb77a2e0e92e074b1b38d9d1bba8ec0d6bc58df20297f8d7e0890343963`)
 - Telegraph registration (Ethereum Sepolia testnet): registrationId **7086**,
   slug `nusantara-desk`, 19 intents, minPrice 10000 (0.01 test USDC),
   test-USDC bond $2.50 locked. The data answered is live public mainnet
   data; Sepolia is only the Telegraph registration layer.
-- Status, honestly: as of 25 Dec 2026 08:05 WIB the node shows
-  `activation_status: pending`, 19/19 intent validations queued,
-  routable 0/19. **This repo does not claim active/routable status, routing
+- Status, honestly: fix 7's round then rejected `GAS_PRICE_GENERAL`
+  on 25 Dec 2026 11:46 WIB (answered 5/5, 2/5 at least halfway from
+  known-bad to known-good, needs 3) before temperature was re-graded.
+  Fix 8 below (gas consensus + full 19-intent accuracy audit) was
+  deployed and re-registered via `updateMiner` the same day; routable
+  still 0/19 at last check. **This repo does not claim active/routable status, routing
   volume, or consumption.** Check
   `GET https://devnode.telegraphprotocol.com/api/miners/7086` for the
   current state.
@@ -35,7 +38,7 @@ TLS handshake (20 intents / 17 endpoints) for self-hosting.
 
 ## Validation history (honest, measured)
 
-The node rejected five earlier validation rounds, each time on a different
+The node rejected earlier validation rounds, each time on a different
 intent. Each root cause below was reproduced and measured live before the
 fix, regression-tested after, and re-registered via `updateMiner`
 (bond unchanged every time; no real funds involved):
@@ -109,8 +112,60 @@ fix, regression-tested after, and re-registered via `updateMiner`
 After fix 6, a two-round regression over all 19 intents (50 cases,
 including negative controls and `/ssl` 501 fail-closed) passed
 effectively **50/50** (3 cases hit test-host proxy socket resets and were
-verified HTTP 200 via curl). The node re-validation triggered by that
-`updateMiner` is the pending round described above.
+verified HTTP 200 via curl).
+
+7. **`WEATHER_CHECK_TEMPERATURE`** (25 Dec 09:48 WIB, answered 3/3,
+   passed 1/3, needs 2) — the handler answered from a single model
+   (Open-Meteo `best_match`). Measured same-moment against the consensus
+   cluster (ECMWF/ICON models, MET Norway, wttr.in, nearest METAR
+   station): San Francisco 10.6 °C vs 12.2–13.5, Tokyo 5.6 vs 6.6–7.2,
+   Karachi 13.5 vs 10–13 — one model can sit 1.5–2.9 °C away from every
+   other source. Fixed with the same race pattern as FX: three
+   Open-Meteo models (best_match/ECMWF/ICON, one call, hourly
+   interpolated) + MET Norway + wttr.in by coordinates (by name it
+   returned a wrong 14 °C for Tokyo vs 7 by coordinates) + nearest
+   METAR station within 40 km, lapse-adjusted to place elevation;
+   >2.5 °C outliers trimmed, median answered in °C and °F. Live after
+   deploy: San Francisco 13.3, Tokyo 7.0, Karachi 12.5, Jakarta 29.9,
+   Dubai 11.9 °C, each the median of 4–6 readings. The same round fixed
+   a measured academic-search regression found in regression testing:
+   Europe PMC `sort=CITED` returned most-cited generic papers (query
+   "Attention is all you need" topped by a REDCap consortium paper) and
+   the 2.2 s decision window ended the race on that single junk source;
+   relevance sort + a window that waits for a second source or an
+   exact-title hit + a stronger exact-title bonus put Vaswani 2017 back
+   on top. Two-round live regression over all 19 intents: 42/45 in the
+   parallel batch, the 3 misses being a wrong test path (`/url-safe`
+   is served by `/url-scan`, verified 200) and 2 test-host proxy socket
+   resets on token-supply (verified HTTP 200 via curl, pinned-block
+   USDC exact). `updateMiner` tx `0x9ee7fe27…ee3` (block 12407023).
+
+8. **`GAS_PRICE_GENERAL`** (25 Dec 11:46 WIB, answered 5/5, 2/5 halfway,
+   needs 3) — "gas price" definitions diverge at ultra-low base fees,
+   measured same-moment: Ethereum `eth_gasPrice` 0.068 gwei (= base
+   fee), Etherscan Propose 0.079 (base + tip), MetaMask medium 2.096
+   (2 gwei tip floor), median effective price actually paid 2.07;
+   Polygon `eth_gasPrice` 280 = Etherscan Propose 277 but
+   base+reward50 = 324; Optimism `eth_gasPrice` 0.00101 vs base+tip
+   0.000012 vs MetaMask 0.00012. No single definition matches every
+   popular reference, so the headline number is now the consensus of
+   the definitions: median of [median `eth_gasPrice` across RPCs,
+   base fee + median 50th-percentile priority fee, Etherscan gas
+   oracle Propose where the keyless oracle answers], geometric mean
+   when only two definitions are available. Live after deploy:
+   Ethereum 0.0806, Polygon 276.8, Arbitrum 0.0200, Base 0.006,
+   Optimism 0.000125, BSC 0.05, Avalanche 20.81, Linea 0.0576 gwei.
+   The same round audited all 19 intents against independent
+   references (FX −12…−18 bps vs ECB daily fix, crypto −6…−11 bps vs
+   Binance, TVL byte-identical to DefiLlama, pinned-block USDC exact,
+   AQI model vs station divergence disclosed with an EPA-computed
+   sub-index field) and fixed three measured defects: TVL single
+   endpoint 502 (now races `/tvl` + `/protocol`), token-supply retry
+   dropping the BTC/ETH special sources, and crypto answer float
+   noise (`49342.53999999999`). Two-round live regression 48/51 in the
+   parallel batch, the 3 misses being test-host proxy socket resets
+   on token-supply, all verified HTTP 200 via curl — effectively
+   51/51. `updateMiner` tx `0x1ca8ca34…b47` (block 12408248).
 
 ## Intents served (live Workers deployment, 19 intents / 16 endpoints)
 
@@ -119,10 +174,10 @@ verified HTTP 200 via curl). The node re-validation triggered by that
 | `FX_NOW_EUR` / `FX_NOW_CAD` / `FX_NOW_SEK` | `GET /fx?currency=EUR` | Race: Yahoo Finance intraday (precision-broken quotes rejected) + Coinbase exchange-rates + fxratesapi + Frankfurter (ECB reference) + open.er-api; cross-divided USD tables | outlier-trim >0.35%, median, spread reported |
 | `CURRENCY_EXCHANGE_CONVERT` | `GET /convert?amount=100&from_currency=USD&to_currency=IDR` | Same FX race + gold-api spot XAU/XAG + Coinbase/OKX/Gate crypto-fiat spot; amount comma/decimal + currency-name + verbatim-query parsing | median; mid-market, no invented fee |
 | `CRYPTO_PRICE_USD` | `GET /crypto-price?symbol=BTC` | Coinbase + Bitstamp + Kraken + OKX + Gate | median, outlier-trim; refuse >200 bps spread |
-| `WEATHER_CHECK_TEMPERATURE` | `GET /temperature?location=Jakarta` | Open-Meteo geocoding + current | MET Norway + Nominatim fallback (observed Open-Meteo HTTP 429); answer in °C and °F |
+| `WEATHER_CHECK_TEMPERATURE` | `GET /temperature?location=Jakarta` | Race: Open-Meteo best_match/ECMWF/ICON models + MET Norway + wttr.in (by coordinates) + nearest METAR station ≤40 km lapse-adjusted | outlier-trim >2.5 °C, median; answer in °C and °F; "Paris, Texas"-style hints disambiguate geocoding |
 | `WEATHER_FORECAST_GENERAL` | `GET /forecast?location=Jakarta&days=3` | Open-Meteo daily | MET Norway fallback |
 | `AIR_QUALITY_INDEX_GENERAL` | `GET /air-quality?location=Jakarta` | Open-Meteo air quality (CAMS model) | — (model value, not a station reading; see limits) |
-| `GAS_PRICE_GENERAL` | `GET /gas-price?chain=ethereum` | Public JSON-RPC race: base fee, priority-fee median over 5 blocks, effective gas price, suggested max fee, 21,000-gas transfer cost, per-chain fee level; Solana 5,000 lamports/signature + median priority fee; Bitcoin sat/vB tiers (mempool/blockstream) | first answering RPCs raced in parallel |
+| `GAS_PRICE_GENERAL` | `GET /gas-price?chain=ethereum` | Consensus of definitions: median `eth_gasPrice` (public RPC race) + EIP-1559 base fee/median priority fee + Etherscan gas oracle Propose where available; Solana base+priority lamports, Bitcoin sat/vB tiers | headline = median/geometric-mean of definitions, each definition also returned as its own field |
 | `WALLET_BALANCE_CHECK_GENERAL` | `GET /wallet-balance?address=0x…&chain=base` | `eth_getBalance` / ERC-20 `balanceOf` public RPC race | block-anchored, `balance_exact` |
 | `TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL` | `GET /token-supply?token=USDC&block=23000000` | ERC-20 `totalSupply`+`decimals`+`symbol` readback at the exact pinned block; live-verified symbol registry; bare address searched across 9 EVM chains; Solana `getTokenSupply`/`getSupply` RPC race; native/major via CoinGecko+CoinPaprika+CoinCap race (+ blockchain.info for BTC, ultrasound.money for ETH) | exact/raw supply, decimals, contract/mint, chain, block, burn-address balance best-effort |
 | `ONCHAIN_TX_LOOKUP_GENERAL` | `GET /tx?tx_hash=0x…` (chain optional) | Without `chain`: parallel search of 18 EVM chains + Bitcoin (btcscan/blockstream/mempool) + Solana (RPC race); receipt + block + head, ERC-20 Transfer logs decoded | confirmations computed; fields cross-checked vs raw RPC in testing |
@@ -232,6 +287,8 @@ and must not be declared in the YAML.
   DefiLlama public data (attribution: DefiLlama). Coinbase, Bitstamp,
   Kraken, OKX, Gate, Yahoo Finance, fxratesapi, open.er-api, gold-api,
   CoinGecko, CoinPaprika, CoinCap, blockchain.info, ultrasound.money,
+  wttr.in (World Weather Online data) and NOAA/NWS Aviation Weather
+  Center METAR observations (public domain),
   ipwho.is, ipinfo.io, db-ip and freeipapi are keyless public endpoints
   used under each provider's terms. Honest risk: some of these (Yahoo
   chart, fxratesapi) are unofficial public endpoints, not licensed for
@@ -262,8 +319,10 @@ and must not be declared in the YAML.
      cluster, ≤24 bps ECB daily worst case), not a guarantee.
   6. URL scan is deterministic heuristics + live DNS, not a full
      threat-feed scan; 30/30 is against our own labeled cases.
-  7. IP geolocation is city-level approximate; weather is model output at
-     geocoded coordinates.
+  7. IP geolocation is city-level approximate; temperature is a median of
+     model output at geocoded coordinates plus the nearest METAR station
+     observation when one is within 40 km — still not a thermometer at
+     the exact address, and microclimates can differ by a few °C.
   8. Keyless upstreams can rate-limit; races/fallbacks/short caches
      mitigate, but upstream uptime is not guaranteed.
   9. No routing/consumption evidence exists yet (node not active at the
