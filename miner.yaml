@@ -7,12 +7,13 @@ name: Nusantara Desk — cross-checked deterministic intelligence
 description: >
   Deterministic, source-cited answers read live at question time from keyless public
   sources, cross-checked across two or more independent feeds where available and
-  failing closed instead of guessing: FX mid-market rates (ECB Frankfurter +
-  open.er-api), crypto USD spot (Coinbase/Bitstamp/Kraken median), weather and air
+  failing closed instead of guessing: FX mid-market rates (intraday Yahoo Finance, Coinbase and fxratesapi raced
+  with ECB Frankfurter and open.er-api daily references, USD-table cross-divided,
+  outlier-trimmed median), crypto USD spot (Coinbase/Bitstamp/OKX/Gate/Kraken median), weather and air
   quality (Open-Meteo), EVM gas/balances/token supply/transaction receipts (public
   JSON-RPC raced in parallel across 18 EVM chains plus Bitcoin and Solana,
   answering in about a second), URL impersonation and phishing verdicts with live DNS,
-  Crossref academic search with DOIs, CVE records with CVSS, dual-resolver DNS,
+  multi-source academic search (OpenAlex, Semantic Scholar, Europe PMC, Crossref and arXiv raced in parallel, merged and reranked) with DOIs, CVE records with CVSS, dual-resolver DNS,
   IP geolocation, DefiLlama TVL.
   Every answer carries verdict, confidence, reason, summary, as_of and named sources.
 base_url: https://nusantara-desk.lostdenz2601.workers.dev
@@ -26,7 +27,7 @@ endpoints:
   - path: /fx
     external_path: /fx
     method: GET
-    description: "Current USD mid-market exchange rate for EUR, CAD or SEK: how many units of the currency one US dollar buys. Median of Frankfurter (ECB reference) and open.er-api.com, read live; response field rate is units per 1 USD."
+    description: "Current USD mid-market exchange rate for EUR, CAD or SEK: how many units of the currency one US dollar buys. Outlier-trimmed median of intraday Yahoo Finance, Coinbase exchange-rates and fxratesapi raced with Frankfurter (ECB reference) and open.er-api.com daily references, read live; response field rate is units per 1 USD."
     intents: [FX_NOW_EUR, FX_NOW_CAD, FX_NOW_SEK]
     params:
       query:
@@ -38,7 +39,7 @@ endpoints:
   - path: /convert
     external_path: /convert
     method: GET
-    description: "Convert an amount between two fiat currencies at the live mid-market rate (Frankfurter/ECB + open.er-api.com median). Returns rate and converted_amount."
+    description: "Convert an amount between two currencies (fiat, crypto or metal codes/names) at the live mid-market rate: outlier-trimmed median of intraday Yahoo Finance, Coinbase exchange-rates and fxratesapi raced with Frankfurter/ECB and open.er-api.com daily references, cross-divided from USD tables so weak-currency bases keep full precision. No fee or spread added. Returns rate, exchange_rate and converted_amount."
     intents: [CURRENCY_EXCHANGE_CONVERT]
     params:
       query:
@@ -58,7 +59,7 @@ endpoints:
   - path: /crypto-price
     external_path: /crypto-price
     method: GET
-    description: "Current spot price of a crypto asset in US dollars. Median of Coinbase, Bitstamp and Kraken public tickers read live; refuses when venues disagree by more than 200 bps. Response field price_usd."
+    description: "Current spot price of a crypto asset in US dollars. Median of Coinbase, Bitstamp, OKX, Gate and Kraken tickers read live, outlier-trimmed; refuses when venues disagree by more than 200 bps. Response field price_usd."
     intents: [CRYPTO_PRICE_USD]
     params:
       query:
@@ -70,7 +71,7 @@ endpoints:
   - path: /temperature
     external_path: /temperature
     method: GET
-    description: "Current air temperature in degrees Celsius for a named city or lat/lon, from Open-Meteo current conditions. Response field temperature_celsius."
+    description: "Current air temperature for a named city or lat/lon, from Open-Meteo current conditions with MET Norway fallback. Response fields temperature_celsius and temperature_fahrenheit; answer states both units."
     intents: [WEATHER_CHECK_TEMPERATURE]
     params:
       query:
@@ -120,15 +121,19 @@ endpoints:
   - path: /gas-price
     external_path: /gas-price
     method: GET
-    description: "Current EVM gas price in gwei for a named chain, median eth_gasPrice from public JSON-RPC endpoints. Chains: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, sepolia. Response field gas_price_gwei."
+    description: "Current gas price and fee level for a chain: median eth_gasPrice in gwei and wei, EIP-1559 base fee, median priority fee over the latest 5 blocks, suggested max fee, standard 21000-gas transfer cost in the native coin, and whether fees are very low, low, moderate, high or very high, read live from public JSON-RPC endpoints. Chains: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll, gnosis, sonic, unichain, zora, berachain, ink, worldchain, sepolia, plus solana (base fee lamports per signature plus median priority fee) and bitcoin (sat/vB fee tiers). The verbatim question may be passed as query instead, e.g. how much a transfer costs on Polygon or whether fees are high on Base. Response fields gas_price_gwei, base_fee_gwei, priority_fee_gwei, suggested_max_fee_gwei, transfer_cost_native, fee_level."
     intents: [GAS_PRICE_GENERAL]
     params:
       query:
-        required:
+        optional:
           - name: chain
             type: string
             intents: ["*"]
-            description: "Chain name lower case: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche or sepolia."
+            description: "Chain name lower case: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll, gnosis, sonic, solana, bitcoin or sepolia. Defaults to ethereum, or to the chain named in query."
+          - name: query
+            type: string
+            intents: ["*"]
+            description: "Verbatim question text, e.g. 'How much does a transfer cost on Polygon right now?' or 'Are fees high on Base?'. The chain is parsed from the text when chain is omitted."
   - path: /wallet-balance
     external_path: /wallet-balance
     method: GET
@@ -153,20 +158,27 @@ endpoints:
   - path: /token-supply
     external_path: /token-supply
     method: GET
-    description: "ERC-20 total supply with decimals and symbol applied, read live via eth_call totalSupply at the latest block of a named chain."
+    description: "Verify a token's total supply: exact totalSupply with decimals and symbol applied, raw supply, contract or mint address, chain and block number, plus the amount sitting at burn addresses. Token may be a symbol (USDC, USDT, DAI, WETH, LINK, BTC, ETH, SOL), a token name, an ERC-20 contract address 0x-prefixed 40-hex, or a Solana mint. A contract address without a chain is searched across ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea and scroll. Pass block to verify the supply at a specific historical block. Native assets such as BTC, ETH and SOL are answered from aggregator total/circulating/max supply. The verbatim question may be passed as query instead, e.g. 'verify the supply of token 0xA0b8... at block 23000000'."
     intents: [TOKEN_TOTAL_SUPPLY_VERIFY_GENERAL]
     params:
       query:
-        required:
+        optional:
           - name: token
             type: string
             intents: ["*"]
-            description: "ERC-20 contract address, 0x-prefixed 40-hex."
-        optional:
+            description: "Token symbol (USDC, USDT, DAI, WETH, LINK, BTC, ETH, SOL), token name, ERC-20 contract address 0x-prefixed 40-hex, or Solana mint address."
           - name: chain
             type: string
             intents: ["*"]
-            description: "Chain name lower case, default ethereum."
+            description: "Chain name lower case: ethereum, base, arbitrum, optimism, polygon, bsc, avalanche, linea, scroll or solana. Default ethereum for symbols; contract addresses are searched across chains when omitted."
+          - name: block
+            type: integer
+            intents: ["*"]
+            description: "Optional block number to verify the total supply at that historical block instead of the latest."
+          - name: query
+            type: string
+            intents: ["*"]
+            description: "Verbatim question text, e.g. 'What is the total supply of USDC on Ethereum?' or 'Verify the supply of token 0xA0b8... at block 23000000'. Token, chain and block are parsed from the text when not given separately."
   - path: /tx
     external_path: /tx
     method: GET
@@ -199,7 +211,7 @@ endpoints:
   - path: /academic-search
     external_path: /academic-search
     method: GET
-    description: "Scholarly literature search via Crossref: title, authors, year, venue, citation count and resolvable DOI for each work."
+    description: "Scholarly literature search racing OpenAlex, Semantic Scholar, Europe PMC, Crossref and arXiv in parallel, merged/deduped by DOI and reranked by relevance and citations: title, authors, year, venue, citation count and resolvable DOI for each work. Answers within a few seconds even when individual sources are slow or rate-limited."
     intents: [ACADEMIC_SEARCH_GENERAL]
     params:
       query:
@@ -337,10 +349,11 @@ input_schema:
     lon: { type: number, description: "Longitude -180 to 180, alternative to location." }
     name: { type: string, description: "Domain name. Used by /dns." }
     protocol: { type: string, description: "DefiLlama protocol slug, e.g. aave. Used by /tvl." }
-    query: { type: string, description: "Free-text search query. Used by /academic-search." }
+    query: { type: string, description: "Free-text query or verbatim question. Used by /academic-search, and by /gas-price and /token-supply where the chain, token and block are parsed from the question text." }
+    block: { type: integer, description: "Block number to verify token supply at. Used by /token-supply." }
     symbol: { type: string, description: "Crypto asset ticker or name, e.g. BTC. Used by /crypto-price." }
     to: { type: string, description: "Target currency ISO 4217 code. Used by /convert." }
-    token: { type: string, description: "Token symbol or contract address. Used by /token-supply." }
+    token: { type: string, description: "Token symbol, token name, ERC-20 contract address or Solana mint. Used by /token-supply." }
     type: { type: string, description: "DNS record type A, AAAA, MX, TXT, NS, CNAME, SOA or CAA. Used by /dns." }
     url: { type: string, description: "Absolute URL to scan. Used by /url-scan." }
 output_schema:
